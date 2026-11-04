@@ -1,6 +1,7 @@
 import { buildContext } from '@shared/context'
 import type { AttachmentResolver } from '@shared/context/types'
 import { type CompactionPoint, createMessage, type Message, type SessionSettings } from '@shared/types'
+import { withBackgroundGeneration } from '@/native/generation-background'
 import * as chatStore from '../chatStore'
 import { createAttachmentResolver } from './attachment-resolver'
 import { createNewFork, findMessageLocation } from './forks'
@@ -8,7 +9,15 @@ import { insertMessageAfter } from './messages'
 import { orchestrateGeneration } from './orchestration'
 import { orchestratePictureGeneration } from './pictures'
 
-export async function generate(
+export function generate(
+  sessionId: string,
+  targetMsg: Message,
+  options?: { operationType?: 'send_message' | 'regenerate' }
+) {
+  return withBackgroundGeneration(() => generateResponse(sessionId, targetMsg, options))
+}
+
+async function generateResponse(
   sessionId: string,
   targetMsg: Message,
   options?: { operationType?: 'send_message' | 'regenerate' }

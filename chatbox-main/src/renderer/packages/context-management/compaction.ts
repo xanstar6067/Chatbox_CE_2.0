@@ -1,5 +1,6 @@
 import type { CompactionPoint, Message } from '@shared/types'
 import { createMessage } from '@shared/types'
+import { withBackgroundGeneration } from '@/native/generation-background'
 import { setCompactionUIState } from '@/stores/atoms/compactionAtoms'
 import * as chatStore from '@/stores/chatStore'
 import { settingsStore } from '@/stores/settingsStore'
@@ -15,7 +16,13 @@ export interface CompactionResult {
   summaryMessageId?: string
 }
 
-export async function runManualCompactionWithUIState(sessionId: string): Promise<CompactionResult> {
+export function runManualCompactionWithUIState(sessionId: string): Promise<CompactionResult> {
+  // Compaction runs independently of chat generation. Keep its request and the
+  // final summary write protected even if the user leaves the app meanwhile.
+  return withBackgroundGeneration(() => runProtectedCompactionWithUIState(sessionId))
+}
+
+async function runProtectedCompactionWithUIState(sessionId: string): Promise<CompactionResult> {
   setCompactionUIState(sessionId, { status: 'running', error: null, streamingText: '' })
 
   const result = await runCompactionWithStreaming(sessionId)

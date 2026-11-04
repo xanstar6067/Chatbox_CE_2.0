@@ -4,4 +4,7 @@
     <string name="title_activity_main">Chatbox CE</string>
     <string name="package_name">xyz.chatboxapp.ce</string>
     <string name="custom_url_scheme">xyz.chatboxapp.ce</string>
+    <string name="generation_channel">Model responses</string>
+    <string name="generation_title">Receiving model response</string>
+    <string name="generation_text">Chatbox is keeping your request active. Tap to return to the chat.</string>
 </resources>

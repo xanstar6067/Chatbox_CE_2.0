@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="generation_channel">Ответы модели</string>
+    <string name="generation_title">Получение ответа модели</string>
+    <string name="generation_text">Chatbox поддерживает запрос активным. Нажмите, чтобы вернуться в чат.</string>
+</resources>

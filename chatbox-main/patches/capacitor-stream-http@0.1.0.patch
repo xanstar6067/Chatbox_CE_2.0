@@ -40,3 +40,10 @@ diff --git a/android/build.gradle b/android/build.gradle
      }
  }
  
+diff --git a/android/src/main/java/com/chatbox/plugins/streamhttp/StreamHttpPlugin.java b/android/src/main/java/com/chatbox/plugins/streamhttp/StreamHttpPlugin.java
+--- a/android/src/main/java/com/chatbox/plugins/streamhttp/StreamHttpPlugin.java
++++ b/android/src/main/java/com/chatbox/plugins/streamhttp/StreamHttpPlugin.java
+@@ -71,2 +71,2 @@
+                 connection.setConnectTimeout(30000); // 30 seconds
+-                connection.setReadTimeout(30000); // 30 seconds
++                connection.setReadTimeout(300000); // Allow up to 5 minutes between model events
