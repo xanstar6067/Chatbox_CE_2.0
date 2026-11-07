@@ -20,6 +20,8 @@ import compact from 'lodash/compact'
 import isEmpty from 'lodash/isEmpty'
 import { useMemo } from 'react'
 import { v4 as uuidv4 } from 'uuid'
+import { canonicalJson } from '@/packages/cloud-sync/crypto'
+import { collectBlobKeys, isGenerating, type SessionSnapshot, sameSession } from '@/packages/cloud-sync/snapshot'
 import platform from '@/platform'
 import storage, { StorageKey } from '@/storage'
 import type { SessionMetaStorage } from '@/storage/SessionMetaStorage'
@@ -37,6 +39,7 @@ import { cleanupSessionAtomCache } from './atoms/throttleWriteSessionAtom'
 import { lastUsedModelStore } from './lastUsedModelStore'
 import queryClient from './queryClient'
 import { getSessionMeta } from './sessionHelpers'
+import { withSessionLocks } from './sessionMutationLock'
 import { settingsStore, useSettingsStore } from './settingsStore'
 import { UpdateQueue } from './updateQueue'
 
@@ -238,6 +241,10 @@ export async function createSession(newSession: Omit<Session, 'id'>, previousId?
 const sessionUpdateQueues: Record<string, UpdateQueue<Session>> = {}
 
 export async function updateSessionWithMessages(sessionId: string, updater: Updater<Session>) {
+  return withSessionLocks([sessionId], () => updateSessionWithMessagesUnlocked(sessionId, updater))
+}
+
+async function updateSessionWithMessagesUnlocked(sessionId: string, updater: Updater<Session>) {
   if (!sessionUpdateQueues[sessionId]) {
     // do not use await here to avoid data race
     sessionUpdateQueues[sessionId] = new UpdateQueue<Session>(
@@ -292,6 +299,10 @@ export async function updateSession(sessionId: string, updater: Updater<Omit<Ses
 
 // only update session cache without touching storage, for performance sensitive usage
 export async function updateSessionCache(sessionId: string, updater: Updater<Session>) {
+  return withSessionLocks([sessionId], () => updateSessionCacheUnlocked(sessionId, updater))
+}
+
+async function updateSessionCacheUnlocked(sessionId: string, updater: Updater<Session>) {
   const session = await getSession(sessionId)
   if (!session) {
     throw new Error(`Session ${sessionId} not found`)
@@ -309,6 +320,10 @@ export async function updateSessionCache(sessionId: string, updater: Updater<Ses
 }
 
 export async function deleteSession(id: string) {
+  return withSessionLocks([id], () => deleteSessionUnlocked(id))
+}
+
+async function deleteSessionUnlocked(id: string) {
   console.debug('chatStore', 'deleteSession', id)
   if (platform.type === 'desktop') {
     try {
@@ -331,6 +346,10 @@ export async function deleteSession(id: string) {
 }
 
 export async function deleteSessions(ids: string[]) {
+  return withSessionLocks(ids, () => deleteSessionsUnlocked(ids))
+}
+
+async function deleteSessionsUnlocked(ids: string[]) {
   const uniqueIds = [...new Set(ids)]
   if (uniqueIds.length === 0) return
 
@@ -366,6 +385,43 @@ export async function deleteSessions(ids: string[]) {
 }
 
 // MARK: session settings operations
+
+/** Apply a downloaded version only if the inspected local version is still current. */
+export async function applySyncedSession(
+  id: string,
+  snapshot: SessionSnapshot | null,
+  expected: SessionSnapshot | null
+) {
+  return withSessionLocks([id], async () => {
+    const current = await getSession(id)
+    const metaStorage = await getMetaStorage()
+    const meta = await metaStorage.getById(id)
+    if (
+      (current && isGenerating(current)) ||
+      !sameSession(current, expected?.session ?? null) ||
+      (current && canonicalJson(meta) !== canonicalJson(expected?.meta))
+    ) {
+      throw new Error('local_changed_during_sync')
+    }
+    // Validate before writing media as well: a stale download must not replace
+    // attachments belonging to an edit that arrived during the network request.
+    for (const key of collectBlobKeys(current)) {
+      if ((await storage.getBlob(key)) !== (expected?.blobs[key] ?? null)) throw new Error('local_changed_during_sync')
+    }
+    if (!snapshot) {
+      if (current) await deleteSessionUnlocked(id)
+      return
+    }
+    for (const [key, value] of Object.entries(snapshot.blobs)) await storage.setBlob(key, value)
+    // All local edits and cloud changes go through the same queue. Reset its
+    // cached state on replacement to avoid resurrecting a previous local copy.
+    delete sessionUpdateQueues[id]
+    await storage.setItemNow(StorageKeyGenerator.session(id), snapshot.session)
+    await metaStorage.createMany([snapshot.meta])
+    _setSessionCache(id, snapshot.session)
+    await refreshSessionListCache()
+  })
+}
 
 function mergeDefaultSessionSettings(session: Session): SessionSettings {
   if (session.type === 'picture') {

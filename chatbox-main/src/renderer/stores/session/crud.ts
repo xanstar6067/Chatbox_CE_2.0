@@ -15,6 +15,7 @@ import * as atoms from '../atoms'
 import * as chatStore from '../chatStore'
 import * as scrollActions from '../scrollActions'
 import { initEmptyChatSession, initEmptyPictureSession } from '../sessionHelpers'
+import { withSessionLocks } from '../sessionMutationLock'
 
 const log = getLogger('session-crud')
 
@@ -169,13 +170,15 @@ export async function reorderSessions(oldIndex: number, newIndex: number) {
     await chatStore.updateSession(movedSession.id, { starred: nextStarred })
   }
 
-  const metaStorage = await chatStore.getMetaStorage()
-  await metaStorage.update(movedSession.id, { sortOrder: newSortOrder, starred: nextStarred })
-  chatStore.updateSessionListData((items) => {
-    const updated = items.map((s) =>
-      s.id === movedSession.id ? { ...s, sortOrder: newSortOrder, starred: nextStarred } : s
-    )
-    return sortSessionRecords(updated)
+  await withSessionLocks([movedSession.id], async () => {
+    const metaStorage = await chatStore.getMetaStorage()
+    await metaStorage.update(movedSession.id, { sortOrder: newSortOrder, starred: nextStarred })
+    chatStore.updateSessionListData((items) => {
+      const updated = items.map((s) =>
+        s.id === movedSession.id ? { ...s, sortOrder: newSortOrder, starred: nextStarred } : s
+      )
+      return sortSessionRecords(updated)
+    })
   })
   log.info(
     `moved session ${movedSession.id} from ${oldIndex} to ${newIndex}, sortOrder=${newSortOrder}, starred=${nextStarred}`

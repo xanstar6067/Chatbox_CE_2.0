@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import LazySlider from '@/components/common/LazySlider'
+import CloudSyncSettings from '@/components/settings/CloudSyncSettings'
 import { languageNameMap, languages } from '@/i18n/locales'
 import { addMediaStorageKeys, restoreMediaBackup, streamMediaBackupSection } from '@/packages/backup-media'
 import { restoreCopilotMediaFromBackup } from '@/packages/copilot-media'
@@ -157,6 +158,10 @@ export function RouteComponent() {
       <Divider />
 
       {/* Data Recovery */}
+      <CloudSyncSettings />
+
+      <Divider />
+
       <DataRecoverySection />
 
       <Divider />

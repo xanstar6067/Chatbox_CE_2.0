@@ -1,0 +1,11 @@
+# Append to the existing Caddyfile, validate, then reload (no restart).
+# Port 443 remains owned by Amnezia. HTTP-01 uses the existing port 80.
+https://chatbox.5-255-122-39.sslip.io:10443 {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            disable_tlsalpn_challenge
+        }
+    }
+    reverse_proxy 127.0.0.1:5210
+}

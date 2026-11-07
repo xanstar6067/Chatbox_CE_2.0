@@ -1,0 +1,22 @@
+[Unit]
+Description=Chatbox encrypted conversation sync
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=chatbox-sync
+WorkingDirectory=/opt/chatbox-sync
+ExecStart=/usr/bin/python3 /opt/chatbox-sync/server.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=384M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

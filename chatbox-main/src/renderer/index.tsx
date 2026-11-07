@@ -45,6 +45,7 @@ import './setup/jk_analytics_init'
 import './setup/protect'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createModelDependencies } from './adapters'
+import { initCloudSync } from './packages/cloud-sync'
 import { initUsageStats } from './packages/usage-stats'
 import { initAutomaticPricing } from './packages/usage-stats/connected-pricing'
 import { initSessionAttachmentRagMaintenance } from './setup/session_attachment_rag_maintenance'
@@ -162,6 +163,7 @@ initializeApp()
     initLoginLicenseStateReconciliation()
     initUsageStats()
     initAutomaticPricing(createModelDependencies)
+    void initCloudSync()
 
     // Initialize auto-updater event listeners (desktop only, idempotent)
     if (platform.type === 'desktop') {
