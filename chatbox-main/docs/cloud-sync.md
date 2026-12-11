@@ -24,11 +24,26 @@ set the new server URL on each device and retain the same linking key.
 
 ## Behavior
 
-The app checks for changes every five seconds while visible, when the network
-returns, and when it resumes. Local persistence stays in place. An offline or
-closed app sends pending edits when it opens again. A reply currently streaming
-is synchronized after generation finishes. This does not run an always-on
-Android background service.
+The app subscribes to revision notifications while visible. One authenticated
+request waits on the server for a change (up to 25 seconds), returning only a
+revision number. An unchanged revision does not trigger a history scan or a
+transfer indicator. Local durable writes queue only the affected conversations,
+with a short debounce; resume and network restoration also wake synchronization.
+Hidden/offline apps stop the notification request. Older servers fall back to
+checks spaced 15, 30, 60 and then 120 seconds apart.
+
+The client first compares `/v1/head` against its last cursor. When the cloud
+changed, `/v1/changes?metadata=1` returns only IDs, revisions and tombstones.
+Only unknown revisions are fetched through `/v1/records/<id>`. Acknowledged
+uploads are never downloaded back as ciphertext just to advance the cursor.
+Hash comparison still prevents sending unchanged conversations. One local
+scan on process startup catches changes left pending before the app closed;
+there is no repeating five-second scan of history or attachment blobs.
+
+Creating/linking a space finishes independently of the initial history upload.
+Local persistence stays in place. An offline or closed app sends pending edits
+when it opens again. A reply currently streaming is synchronized after generation
+finishes. This does not run an always-on Android background service.
 
 Conversation names, ordering, stars, messages, threads/forks, per-chat appearance,
 and referenced local attachment blobs are included. Provider credentials,
@@ -36,7 +51,9 @@ global app settings, knowledge-base databases, local file paths, and native
 attachment indexing state stay on the device. Remote links to external files
 still depend on the original external service; native RAG indexes are not copied.
 
-Each conversation and its blobs form one encrypted record. Maximum request:
+Each changed conversation and its blobs still form one encrypted record; this
+is incremental by conversation, not by individual message or attachment chunk.
+Maximum request:
 32 MiB including encryption/base64/JSON (roughly 24 MiB of source JSON). An
 oversized chat reports an error while other uploads continue. The personal
 server limits a cloud space to 512 MiB and 10,000 records including tombstones,
@@ -148,4 +165,45 @@ User APK: `release/build/Chatbox-cloud-sync-debug.apk`, package
 
 ```text
 111569EFA318886C8A1697EBBFA23E5F875F64880575B0831B062A474D389D74
+```
+
+## Traffic optimization update, 2026-11-07
+
+Updated APK: `release/build/Chatbox-cloud-sync-efficient-debug.apk`. Install over
+the existing app; the cloud URL, linking key and revision journal stay in place.
+No new cloud space or database migration is required. The original v1 API remains
+available for clients that have not upgraded yet.
+
+- TypeScript passed. 48 focused unit/integration checks and the live HTTPS test
+  passed, including dirty queue events, index changes, notification scheduling
+  and legacy compatibility.
+- In a 2 MB attachment test, two subsequent checks received less than 1 KiB
+  of JSON and did not read local history or download any chat body.
+- Android emulator: creation UI completed in 441 ms for the isolated synthetic
+  chat. Encrypted upload and a linked client's automatic reply/attachment
+  restoration passed through the production HTTPS service.
+- A 31-second native idle observation with settings mounted and visibility
+  checked every second recorded no chat/index transfers or sync-indicator
+  flashes. The notification body was 16 bytes of JSON; only head/notification
+  requests and CORS preflights occurred. Headers/TLS and notification renewals
+  still consume a small amount of traffic.
+- Native UI offline editing, automatic upload on reconnect and remote deletion
+  passed with the event-driven queue. Updating the APK preserves the linking key.
+- A local response still generating is checked before fetching a large remote
+  record, so deferred reconciliation cannot repeatedly download that record.
+- SQLite quota accounting now uses stored BLOB byte lengths, so uploading one
+  chat no longer reads all encrypted chat bodies to count text characters.
+- Only `chatbox-sync` was restarted, with explicit user approval. Caddy PID 808,
+  FractalCloud PID 813 and the Amnezia containers were preserved.
+- Consistent online database backup before activation:
+  `/var/backups/chatbox-sync/before-efficient-sync-20261107.sqlite3`.
+- Previous server source: `/opt/chatbox-sync/server.py.before-efficient-20261107`.
+- Targeted `check`, Vitest, Python HTTP tests, Biome, `mobile:sync:android` and
+  `mobile:build:android` were run. Android renderer assets were regenerated by
+  the normal scripts; native sources and toolchain versions were unchanged.
+
+SHA-256 of the updated APK:
+
+```text
+BF27993E2969ED5167956C5C6F2B98C40083BB6810CFED6CBD3FE5C5FC53F15F
 ```

@@ -34,7 +34,10 @@ it.skipIf(!url)(
       let engine = new SyncEngine(url ?? '', key, structuredClone(durable), adapter)
       return {
         docs,
-        sync: () => engine.sync(),
+        sync: () => {
+          engine.markAllDirty()
+          return engine.sync()
+        },
         request: () => engine.request('/v1/vault', 'POST'),
         restart: () => {
           engine = new SyncEngine(url ?? '', key, structuredClone(durable), adapter)

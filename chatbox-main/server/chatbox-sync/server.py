@@ -58,18 +58,34 @@ class Store:
             db.execute("INSERT INTO vaults VALUES (?)", (vault,))
             return 201
 
-    def changes(self, vault, cursor):
+    def revision(self, vault):
+        with self.connect() as db:
+            return db.execute("SELECT COALESCE(MAX(revision),0) FROM records WHERE vault=?", (vault,)).fetchone()[0]
+
+    def get(self, vault, record_id):
+        with self.connect() as db:
+            row = db.execute("SELECT id,revision,value FROM records WHERE vault=? AND id=?", (vault, record_id)).fetchone()
+            return dict(zip(("id", "revision", "value"), row)) if row else None
+
+    def changes(self, vault, cursor, metadata=False):
         with self.connect() as db:
             # Bound both count and bytes; a single large record may exceed the
             # page budget, but never MAX_BODY. Latest rows are sufficient because
             # tombstones are retained permanently and revisions never repeat.
             rows, size = [], 0
+            selection = "id,revision,value IS NULL" if metadata else "id,revision,value"
             for row in db.execute(
-                "SELECT id, revision, value FROM records WHERE vault=? AND revision>? ORDER BY revision LIMIT 100",
+                f"SELECT {selection} FROM records WHERE vault=? AND revision>? ORDER BY revision LIMIT 100",
                 (vault, cursor),
             ):
-                rows.append(dict(zip(("id", "revision", "value"), row)))
-                size += len(row[2] or "")
+                if metadata:
+                    record = {"id": row[0], "revision": row[1]}
+                    if row[2]:
+                        record["value"] = None
+                    rows.append(record)
+                else:
+                    rows.append(dict(zip(("id", "revision", "value"), row)))
+                    size += len(row[2] or "")
                 if size >= 2 * 1024 * 1024:
                     break
             next_cursor = rows[-1]["revision"] if rows else cursor
@@ -82,14 +98,16 @@ class Store:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
-                "SELECT revision, value FROM records WHERE vault=? AND id=?", (vault, record_id)
+                "SELECT revision, LENGTH(CAST(value AS BLOB)) FROM records WHERE vault=? AND id=?", (vault, record_id)
             ).fetchone()
             if (old[0] if old else 0) != base_revision:
                 return 409, {"error": "revision_conflict"}
-            growth = len(value or "") - len(old[1] or "") if old else len(value or "")
+            growth = len(value or "") - (old[1] or 0) if old else len(value or "")
             if growth > 0:
-                used = db.execute("SELECT COALESCE(SUM(LENGTH(value)),0) FROM records WHERE vault=?", (vault,)).fetchone()[0]
-                total = db.execute("SELECT COALESCE(SUM(LENGTH(value)),0) FROM records").fetchone()[0]
+                # Ciphertext is ASCII. BLOB length uses SQLite's stored size,
+                # rather than reading every chat body to count text characters.
+                used = db.execute("SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))),0) FROM records WHERE vault=?", (vault,)).fetchone()[0]
+                total = db.execute("SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))),0) FROM records").fetchone()[0]
                 if used + growth > MAX_VAULT_BYTES or total + growth > MAX_TOTAL_BYTES:
                     return 507, {"error": "storage_full"}
             if not old and db.execute("SELECT COUNT(*) FROM records WHERE vault=?", (vault,)).fetchone()[0] >= 10000:
@@ -108,6 +126,9 @@ class SyncServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(8)
         self.rate_lock = threading.Lock()
         self.rate = {}
+        self.changed = threading.Condition()
+        # Reserve request slots for writes and downloads even with many devices.
+        self.watchers = threading.BoundedSemaphore(4)
         super().__init__(address, Handler)
 
     def process_request(self, request, address):
@@ -196,11 +217,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": "vault_not_found"})
         if url.path == "/v1/vault" and self.command == "GET":
             return self.reply(200, {"version": 1})
+        if url.path == "/v1/head" and self.command == "GET":
+            return self.reply(200, {"revision": self.server.store.revision(vault)})
+        if url.path == "/v1/watch" and self.command == "GET":
+            after = int(parse_qs(url.query).get("revision", ["0"])[0])
+            if after < 0:
+                raise ValueError()
+            if not self.server.watchers.acquire(blocking=False):
+                return self.reply(429, {"error": "watch_limit"})
+            try:
+                deadline = time.monotonic() + 25
+                with self.server.changed:
+                    revision = self.server.store.revision(vault)
+                    while revision == after and time.monotonic() < deadline:
+                        self.server.changed.wait(deadline - time.monotonic())
+                        revision = self.server.store.revision(vault)
+                return self.reply(200, {"revision": revision})
+            finally:
+                self.server.watchers.release()
         if url.path == "/v1/changes" and self.command == "GET":
-            cursor = int(parse_qs(url.query).get("cursor", ["0"])[0])
+            query = parse_qs(url.query)
+            cursor = int(query.get("cursor", ["0"])[0])
             if cursor < 0:
                 raise ValueError()
-            return self.reply(200, self.server.store.changes(vault, cursor))
+            return self.reply(200, self.server.store.changes(vault, cursor, query.get("metadata") == ["1"]))
+        if url.path.startswith("/v1/records/") and self.command == "GET":
+            record_id = url.path.removeprefix("/v1/records/")
+            if not ID_PATTERN.fullmatch(record_id):
+                raise ValueError()
+            record = self.server.store.get(vault, record_id)
+            return self.reply(200, record) if record else self.reply(404, {"error": "not_found"})
         if url.path.startswith("/v1/records/") and self.command == "PUT":
             record_id = url.path.removeprefix("/v1/records/")
             if not ID_PATTERN.fullmatch(record_id):
@@ -219,6 +265,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(encrypted) < 28:
                     raise ValueError()
             status, result = self.server.store.put(vault, record_id, revision, value)
+            if status == 200:
+                with self.server.changed:
+                    self.server.changed.notify_all()
             return self.reply(status, result)
         self.reply(404, {"error": "not_found"})
 

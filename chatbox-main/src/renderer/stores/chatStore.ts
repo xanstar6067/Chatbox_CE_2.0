@@ -24,6 +24,7 @@ import { canonicalJson } from '@/packages/cloud-sync/crypto'
 import { collectBlobKeys, isGenerating, type SessionSnapshot, sameSession } from '@/packages/cloud-sync/snapshot'
 import platform from '@/platform'
 import storage, { StorageKey } from '@/storage'
+import { observeSessionMetaStorage } from '@/storage/observeSessionMetaStorage'
 import type { SessionMetaStorage } from '@/storage/SessionMetaStorage'
 import { sortSessionRecords } from '@/storage/SessionMetaStorage'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
@@ -55,7 +56,7 @@ let _metaStorage: SessionMetaStorage | null = null
 
 export async function getMetaStorage(): Promise<SessionMetaStorage> {
   if (!_metaStorage) {
-    _metaStorage = platform.getSessionMetaStorage()
+    _metaStorage = observeSessionMetaStorage(platform.getSessionMetaStorage())
     await _metaStorage.initialize()
   }
   return _metaStorage

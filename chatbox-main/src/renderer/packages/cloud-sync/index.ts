@@ -4,11 +4,13 @@ import { useSyncExternalStore } from 'react'
 import i18n from '@/i18n'
 import platform from '@/platform'
 import storage from '@/storage'
+import { subscribeStorageChanges } from '@/storage/changeEvents'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import { applySyncedSession, getMetaStorage, getSession } from '@/stores/chatStore'
 import { getSessionMeta } from '@/stores/sessionHelpers'
 import { createSyncKey, parseSyncKey, sha256 } from './crypto'
 import { normalizeServerUrl, type SyncAdapter, SyncEngine, SyncHttpError, type SyncState } from './engine'
+import { type SyncOutcome, SyncScheduler } from './scheduler'
 import { collectBlobKeys, conflictSnapshot, isGenerating, portableSession, type SessionSnapshot } from './snapshot'
 
 export const DEFAULT_SYNC_URL = 'https://chatbox.5-255-122-39.sslip.io:10443'
@@ -21,8 +23,26 @@ let view: View = { connection: null, status: 'disabled', lastSync: null, error: 
 const listeners = new Set<() => void>()
 let engine: SyncEngine<SessionSnapshot> | null = null
 let initialized: Promise<void> | null = null
-let activeSync: Promise<void> | null = null
+let activeSync: Promise<SyncOutcome> | null = null
 let configuring = false
+let scheduler: SyncScheduler | null = null
+const mediaOwners = new Map<string, Set<string>>()
+const sessionMedia = new Map<string, Set<string>>()
+
+function trackMedia(id: string, keys: Set<string>) {
+  for (const key of sessionMedia.get(id) ?? []) {
+    const owners = mediaOwners.get(key)
+    owners?.delete(id)
+    if (!owners?.size) mediaOwners.delete(key)
+  }
+  if (keys.size) sessionMedia.set(id, keys)
+  else sessionMedia.delete(id)
+  for (const key of keys) {
+    const owners = mediaOwners.get(key) ?? new Set<string>()
+    owners.add(id)
+    mediaOwners.set(key, owners)
+  }
+}
 
 function update(patch: Partial<View>) {
   view = { ...view, ...patch }
@@ -42,7 +62,10 @@ export function useCloudSync() {
 async function readSession(id: string): Promise<SessionSnapshot | null> {
   // Use the app cache, which also knows about a response currently streaming.
   const session = await getSession(id)
-  if (!session) return null
+  if (!session) {
+    trackMedia(id, new Set())
+    return null
+  }
   if (isGenerating(session)) throw new Error('generation_in_progress')
   const meta = (await (await getMetaStorage()).getById(id)) ?? {
     ...getSessionMeta(session),
@@ -51,7 +74,9 @@ async function readSession(id: string): Promise<SessionSnapshot | null> {
   }
   const portable = portableSession(session)
   const blobs: Record<string, string> = {}
-  for (const key of collectBlobKeys(portable)) {
+  const keys = collectBlobKeys(portable)
+  trackMedia(id, keys)
+  for (const key of keys) {
     const value = await storage.getBlob(key)
     if (value !== null) blobs[key] = value
   }
@@ -110,20 +135,27 @@ async function makeEngine(connection: Connection) {
 function errorCode(error: unknown): string {
   if (error instanceof SyncHttpError) return error.message
   const code = error instanceof Error ? error.message : ''
-  return ['invalid_key', 'https_required', 'invalid_snapshot'].includes(code) ? code : 'connection_failed'
+  return ['invalid_key', 'https_required', 'invalid_snapshot', 'server_state_rollback'].includes(code)
+    ? code
+    : 'connection_failed'
 }
 
-export function syncNow(): Promise<void> {
-  if (!engine || configuring) return Promise.resolve()
+function performSync(): Promise<SyncOutcome> {
+  if (!engine || configuring) return Promise.resolve('idle')
   if (activeSync) return activeSync
   const current = engine
   activeSync = (async () => {
-    update({ status: 'syncing', error: null })
     try {
       await current.sync()
-      if (engine === current) update({ status: 'idle', lastSync: Date.now(), error: null })
+      if (engine === current)
+        update({
+          status: 'idle',
+          lastSync: current.didTransfer || !view.lastSync ? Date.now() : view.lastSync,
+          error: null,
+        })
+      return current.didTransfer ? 'changed' : 'idle'
     } catch (error) {
-      if (engine !== current) return
+      if (engine !== current) return 'idle'
       const waiting =
         error instanceof Error &&
         ['generation_in_progress', 'local_changed_during_sync', 'retry_conflict'].includes(error.message)
@@ -131,11 +163,35 @@ export function syncNow(): Promise<void> {
         status: waiting ? 'waiting' : navigator.onLine === false ? 'offline' : 'error',
         error: waiting ? null : errorCode(error),
       })
+      return waiting ? 'waiting' : 'error'
     }
   })().finally(() => {
     activeSync = null
   })
   return activeSync
+}
+
+function activate(candidate: SyncEngine<SessionSnapshot>) {
+  engine = candidate
+  candidate.onTransfer = () => {
+    if (engine === candidate) update({ status: 'syncing', error: null })
+  }
+  scheduler = new SyncScheduler({
+    active: () =>
+      engine === candidate && !configuring && document.visibilityState === 'visible' && navigator.onLine !== false,
+    run: performSync,
+    wait: (signal) => candidate.waitForChanges(signal),
+  })
+}
+
+export function syncNow(): Promise<void> {
+  if (!engine || configuring || !scheduler) return Promise.resolve()
+  if (navigator.onLine === false) {
+    update({ status: 'offline', error: null })
+    return Promise.resolve()
+  }
+  update({ status: 'syncing', error: null })
+  return scheduler.flush()
 }
 
 export async function connectCloud(url: string, key?: string): Promise<void> {
@@ -147,21 +203,25 @@ export async function connectCloud(url: string, key?: string): Promise<void> {
     const candidate = await makeEngine(connection)
     // Linking with a mistyped key must never silently create an empty cloud.
     await candidate.request('/v1/vault', key ? 'GET' : 'POST')
+    scheduler?.stop()
     engine?.stop()
     await activeSync
     await storage.setItemNow(SETTINGS_KEY, connection)
-    engine = candidate
+    activate(candidate)
     update({ connection, status: 'idle', error: null, lastSync: null })
   } finally {
     configuring = false
   }
-  await syncNow()
+  // Creation/linking finishes independently of the initial history upload.
+  void scheduler?.flush()
 }
 
 export async function disconnectCloud(): Promise<void> {
   configuring = true
   try {
     const previous = engine
+    scheduler?.stop()
+    scheduler = null
     engine = null
     previous?.stop()
     await activeSync
@@ -182,6 +242,7 @@ export function cloudErrorText(code: string): string {
     sync_http_429: 'Cloud sync is busy. It will retry automatically.',
     sync_http_507: 'Cloud storage is full. Contact your server administrator.',
     invalid_snapshot: 'Cloud data could not be verified. Local chats are preserved.',
+    server_state_rollback: 'Cloud data could not be verified. Local chats are preserved.',
   }
   return i18n.t(messages[code] ?? 'Cloud connection failed. Local changes will retry automatically.')
 }
@@ -191,27 +252,39 @@ export function initCloudSync(): Promise<void> {
     try {
       const connection = await storage.getItem<Connection | null>(SETTINGS_KEY, null)
       if (connection) {
-        engine = await makeEngine(connection)
+        activate(await makeEngine(connection))
         update({ connection, status: 'idle' })
-        void syncNow()
+        void scheduler?.flush()
       }
     } catch {
       update({ status: 'error', error: 'connection_failed' })
     }
-    window.addEventListener('online', () => {
-      void syncNow()
+    subscribeStorageChanges((change) => {
+      if (!engine) return
+      if (change.type === 'all') engine.markAllDirty()
+      else if (change.type === 'session') engine.markDirty([change.key])
+      else {
+        const owners = mediaOwners.get(change.key)
+        if (!owners?.size) return
+        engine.markDirty(owners)
+      }
+      scheduler?.wake()
+    })
+    window.addEventListener('online', () => scheduler?.wake(0))
+    window.addEventListener('offline', () => {
+      scheduler?.pause()
+      if (engine) update({ status: 'offline' })
     })
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void syncNow()
+      if (document.visibilityState === 'visible') scheduler?.wake(0)
+      else scheduler?.pause()
     })
     if (platform.type === 'mobile') {
       await App.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) void syncNow()
+        if (isActive) scheduler?.wake(0)
+        else scheduler?.pause()
       })
     }
-    setInterval(() => {
-      if (document.visibilityState === 'visible') void syncNow()
-    }, 5000)
   })()
   return initialized
 }

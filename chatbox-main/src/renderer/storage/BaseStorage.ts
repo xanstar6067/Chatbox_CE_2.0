@@ -1,5 +1,6 @@
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'
+import { notifyStorageChange, notifyStoreKey } from './changeEvents'
 
 const log = getLogger('base-storage')
 
@@ -27,7 +28,8 @@ export default class BaseStorage {
           )
         }
       }
-      return await platform.setStoreValue(key, value)
+      await platform.setStoreValue(key, value)
+      notifyStoreKey(key)
     } catch (error) {
       log.error(`Failed to write to storage (key: ${key}):`, error)
       throw error
@@ -59,7 +61,8 @@ export default class BaseStorage {
   }
 
   public async removeItem(key: string): Promise<void> {
-    return platform.delStoreValue(key)
+    await platform.delStoreValue(key)
+    notifyStoreKey(key)
   }
 
   public async getAll(): Promise<{ [key: string]: any }> {
@@ -81,7 +84,8 @@ export default class BaseStorage {
   }
 
   public async setAll(data: { [key: string]: any }) {
-    return platform.setAllStoreValues(data)
+    await platform.setAllStoreValues(data)
+    notifyStorageChange({ type: 'all' })
   }
 
   // TODO: Blob 数据也应纳入导出/导入，至少包含：
@@ -90,7 +94,8 @@ export default class BaseStorage {
   // - `link:*` 网页解析内容缓存
   // - 与附件/链接相关的 `*_tokenMap` 统计键（用于恢复 token 预估与预览元数据）
   public async setBlob(key: string, value: string) {
-    return platform.setStoreBlob(key, value)
+    await platform.setStoreBlob(key, value)
+    notifyStorageChange({ type: 'blob', key })
   }
   public async getBlob(key: string): Promise<string | null> {
     try {
@@ -101,7 +106,8 @@ export default class BaseStorage {
     }
   }
   public async delBlob(key: string) {
-    return platform.delStoreBlob(key)
+    await platform.delStoreBlob(key)
+    notifyStorageChange({ type: 'blob', key })
   }
   public async getBlobKeys(): Promise<string[]> {
     return platform.listStoreBlobKeys()

@@ -19,6 +19,8 @@ export interface RemoteRecord {
   value: string | null
 }
 
+type RemoteSummary = Omit<RemoteRecord, 'value'> & { value?: string | null }
+
 export class SyncHttpError extends Error {
   constructor(public status: number) {
     super(`sync_http_${status}`)
@@ -37,6 +39,13 @@ export class SyncEngine<T> {
   private cipher: Awaited<ReturnType<typeof createCipher>> | null = null
   private running: Promise<void> | null = null
   private abort = new AbortController()
+  private dirty = new Map<string, number>()
+  private mutation = 0
+  private fullScan = true
+  private legacy = false
+  private rejected = new Map<string, string>()
+  didTransfer = false
+  onTransfer = () => {}
 
   constructor(
     private url: string,
@@ -52,13 +61,13 @@ export class SyncEngine<T> {
     this.abort.abort()
   }
 
-  async request<R>(path: string, method = 'GET', body?: unknown): Promise<R> {
+  async request<R>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<R> {
     this.cipher ??= await createCipher(this.secret)
     const response = await this.fetcher(`${this.url}${path}`, {
       method,
       headers: { Authorization: `Bearer ${this.cipher.token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(45000)]),
+      signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(45000), ...(signal ? [signal] : [])]),
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'error',
@@ -74,6 +83,39 @@ export class SyncEngine<T> {
     return this.running
   }
 
+  markDirty(ids: Iterable<string>) {
+    for (const id of ids) this.dirty.set(id, ++this.mutation)
+  }
+
+  markAllDirty() {
+    this.fullScan = true
+  }
+
+  /** A held request carries only a revision, and wakes when the server changes. */
+  async waitForChanges(signal: AbortSignal): Promise<boolean | null> {
+    if (this.legacy) return null
+    try {
+      const result = await this.request<{ revision: number }>(
+        `/v1/watch?revision=${this.state.cursor}`,
+        'GET',
+        undefined,
+        signal
+      )
+      return result.revision !== this.state.cursor
+    } catch (error) {
+      if (error instanceof SyncHttpError && error.status === 404) {
+        this.legacy = true
+        return null
+      }
+      throw error
+    }
+  }
+
+  private transfer() {
+    this.didTransfer = true
+    this.onTransfer()
+  }
+
   private fingerprint(value: T | null): Promise<string> {
     return sha256(canonicalJson(value))
   }
@@ -84,27 +126,56 @@ export class SyncEngine<T> {
 
   private async cycle() {
     this.cipher ??= await createCipher(this.secret)
+    this.didTransfer = false
     // Pull before pushing: an offline device must see tombstones before it can
     // publish its old copy. A cursor advances only after durable local application.
     let more = true
+    if (!this.legacy) {
+      try {
+        const head = await this.request<{ revision: number }>('/v1/head')
+        if (!Number.isSafeInteger(head.revision) || head.revision < 0) throw new Error('invalid_snapshot')
+        if (head.revision < this.state.cursor) throw new Error('server_state_rollback')
+        more = head.revision !== this.state.cursor
+      } catch (error) {
+        if (!(error instanceof SyncHttpError) || error.status !== 404) throw error
+        this.legacy = true
+      }
+    }
     while (more) {
       this.abort.signal.throwIfAborted()
-      const page = await this.request<{ records: RemoteRecord[]; cursor: number; hasMore: boolean }>(
-        `/v1/changes?cursor=${this.state.cursor}`
+      const page = await this.request<{ records: RemoteSummary[]; cursor: number; hasMore: boolean }>(
+        `/v1/changes?cursor=${this.state.cursor}&metadata=1`
       )
-      for (const record of page.records) {
+      for (const summary of page.records) {
+        let record = summary
         if (
           !/^[A-Za-z0-9_-]{1,160}$/.test(record.id) ||
           !Number.isSafeInteger(record.revision) ||
           record.revision <= 0 ||
-          (record.value !== null && typeof record.value !== 'string')
+          (record.value !== undefined && record.value !== null && typeof record.value !== 'string')
         ) {
           throw new Error('invalid_snapshot')
         }
         const base = Object.hasOwn(this.state.entries, record.id) ? this.state.entries[record.id] : undefined
         if (base && base.revision >= record.revision) continue
-        const remote = record.value === null ? null : await this.cipher.decrypt<T>(record.id, record.value)
+        // A streaming local conversation cannot be replaced yet. Check it before
+        // fetching a potentially large remote body, so waiting never redownloads it.
         const local = await this.adapter.read(record.id)
+        // The index contains no chat bodies. In particular, our own acknowledged
+        // uploads never have to be downloaded back just to advance the cursor.
+        this.transfer()
+        if (record.value === undefined) {
+          record = await this.request<RemoteRecord>(`/v1/records/${encodeURIComponent(record.id)}`)
+          if (
+            record.id !== summary.id ||
+            !Number.isSafeInteger(record.revision) ||
+            record.revision < summary.revision ||
+            (record.value !== null && typeof record.value !== 'string')
+          )
+            throw new Error('invalid_snapshot')
+        }
+        if (record.value === undefined) throw new Error('invalid_snapshot')
+        const remote = record.value === null ? null : await this.cipher.decrypt<T>(record.id, record.value)
         const localHash = await this.fingerprint(local)
         const remoteHash = await this.fingerprint(remote)
         if (localHash !== remoteHash) {
@@ -127,10 +198,18 @@ export class SyncEngine<T> {
       more = page.hasMore
     }
 
-    const ids = new Set([...(await this.adapter.list()), ...Object.keys(this.state.entries)])
+    if (this.fullScan) {
+      this.markDirty([...(await this.adapter.list()), ...Object.keys(this.state.entries)])
+      this.fullScan = false
+    }
+    const ids = [...this.dirty.keys()]
     let deferred: unknown = null
     for (const id of ids) {
       this.abort.signal.throwIfAborted()
+      const mutation = this.dirty.get(id)
+      const acknowledge = () => {
+        if (this.dirty.get(id) === mutation) this.dirty.delete(id)
+      }
       let local: T | null
       try {
         local = await this.adapter.read(id)
@@ -143,7 +222,15 @@ export class SyncEngine<T> {
       }
       const hash = await this.fingerprint(local)
       const base = Object.hasOwn(this.state.entries, id) ? this.state.entries[id] : undefined
-      if (base?.hash === hash || (!base && local === null)) continue
+      if (base?.hash === hash || (!base && local === null)) {
+        acknowledge()
+        continue
+      }
+      if (this.rejected.get(id) === hash) {
+        deferred = new SyncHttpError(413)
+        continue
+      }
+      this.transfer()
       const value = local === null ? null : await this.cipher.encrypt(id, local)
       try {
         const result = await this.request<{ revision: number }>(`/v1/records/${encodeURIComponent(id)}`, 'PUT', {
@@ -152,8 +239,11 @@ export class SyncEngine<T> {
         })
         this.state.entries = { ...this.state.entries, [id]: { revision: result.revision, hash } }
         await this.checkpoint()
+        this.rejected.delete(id)
+        acknowledge()
       } catch (error) {
         if (error instanceof SyncHttpError && error.status === 413) {
+          this.rejected.set(id, hash)
           deferred = error
           continue
         }

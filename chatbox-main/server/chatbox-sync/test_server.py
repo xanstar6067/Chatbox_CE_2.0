@@ -83,6 +83,29 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.request('/v1/changes?cursor=-1')[0], 400)
         self.assertEqual(self.request('/v1/vault', 'OPTIONS')[0], 200)
 
+    def test_metadata_does_not_download_chat_bodies_and_get_is_scoped(self):
+        self.request('/v1/vault', 'POST')
+        _, ack = self.request('/v1/records/chat', 'PUT', {'baseRevision': 0, 'value': self.value})
+        self.assertEqual(self.request('/v1/head')[1], {'revision': ack['revision']})
+        _, index = self.request('/v1/changes?cursor=0&metadata=1')
+        self.assertEqual(index['records'], [{'id': 'chat', 'revision': ack['revision']}])
+        self.assertNotIn(self.value, json.dumps(index))
+        self.assertEqual(self.request('/v1/records/chat')[1]['value'], self.value)
+        other = 'b' * 64
+        self.request('/v1/vault', 'POST', token=other)
+        self.assertEqual(self.request('/v1/records/chat', token=other)[0], 404)
+        self.assertEqual(self.request('/v1/head', token=other)[1], {'revision': 0})
+
+    def test_notification_waits_until_a_write_and_returns_only_a_revision(self):
+        self.request('/v1/vault', 'POST')
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            waiting = pool.submit(self.request, '/v1/watch?revision=0')
+            # The request may arrive either side of the commit; neither may lose it.
+            _, ack = self.request('/v1/records/chat', 'PUT', {'baseRevision': 0, 'value': self.value})
+            self.assertEqual(waiting.result(timeout=5), (200, {'revision': ack['revision']}))
+        self.assertEqual(self.request('/v1/watch?revision=0')[1], {'revision': ack['revision']})
+        self.assertEqual(self.request('/v1/watch?revision=-1')[0], 400)
+
 
 if __name__ == '__main__':
     unittest.main()

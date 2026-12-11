@@ -10,21 +10,34 @@ function cloud() {
   let available = true
   let loseAck = false
   let race: (() => Promise<void>) | null = null
+  let legacy = false
+  const requests: string[] = []
+  let bytes = 0
+  const reply = (value: unknown, status = 200) => {
+    bytes += JSON.stringify(value).length
+    return Response.json(value, { status })
+  }
   const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
     if (!available) throw new TypeError('network unavailable')
     const url = new URL(String(input))
+    requests.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+    if (url.pathname === '/v1/head') return reply(legacy ? {} : { revision }, legacy ? 404 : 200)
     if (url.pathname === '/v1/changes') {
       const cursor = Number(url.searchParams.get('cursor'))
       const page = [...records.values()]
         .filter((record) => record.revision > cursor)
         .sort((a, b) => a.revision - b.revision)
         .slice(0, 2)
-      return Response.json({
-        records: page,
+      return reply({
+        records:
+          !legacy && url.searchParams.get('metadata') === '1'
+            ? page.map((record) => (record.value === null ? record : { id: record.id, revision: record.revision }))
+            : page,
         cursor: page.at(-1)?.revision ?? cursor,
         hasMore: [...records.values()].some((record) => record.revision > (page.at(-1)?.revision ?? cursor)),
       })
     }
+    if (init?.method === 'GET') return reply(records.get(url.pathname.split('/').at(-1) ?? ''))
     if (race) {
       const run = race
       race = null
@@ -42,6 +55,11 @@ function cloud() {
   }
   return {
     records,
+    requests,
+    bytes: () => bytes,
+    useLegacy: () => {
+      legacy = true
+    },
     fetcher: fetcher as typeof fetch,
     setOffline: (value: boolean) => {
       available = !value
@@ -56,12 +74,30 @@ function cloud() {
 }
 
 function device(remote: ReturnType<typeof cloud>, key: string) {
-  const docs = new Map<string, Doc>()
+  let changed = (_id: string) => {}
+  const docs = new (class extends Map<string, Doc> {
+    set(id: string, value: Doc) {
+      super.set(id, value)
+      changed(id)
+      return this
+    }
+    delete(id: string) {
+      const result = super.delete(id)
+      changed(id)
+      return result
+    }
+  })()
+  const reads: string[] = []
+  const generating = new Set<string>()
   let durable: SyncState = { cursor: 0, entries: {} }
   let rejectApply = false
   const adapter: SyncAdapter<Doc> = {
     list: async () => [...docs.keys()],
-    read: async (id) => structuredClone(docs.get(id) ?? null),
+    read: async (id) => {
+      reads.push(id)
+      if (generating.has(id)) throw new Error('generation_in_progress')
+      return structuredClone(docs.get(id) ?? null)
+    },
     apply: (id, value, expected) => {
       if (rejectApply || canonicalJson(docs.get(id) ?? null) !== canonicalJson(expected))
         return Promise.reject(new Error('local_changed_during_sync'))
@@ -79,8 +115,11 @@ function device(remote: ReturnType<typeof cloud>, key: string) {
     },
   }
   let engine = new SyncEngine('https://sync.example', key, structuredClone(durable), adapter, remote.fetcher)
+  changed = (id) => engine.markDirty([id])
   return {
     docs,
+    reads,
+    generating,
     sync: () => engine.sync(),
     restart: () => {
       engine = new SyncEngine('https://sync.example', key, structuredClone(durable), adapter, remote.fetcher)
@@ -93,6 +132,81 @@ function device(remote: ReturnType<typeof cloud>, key: string) {
 }
 
 describe('encrypted multi-device chat sync', () => {
+  it('does not repeatedly download a remote chat while a local response is still generating', async () => {
+    const remote = cloud(),
+      key = createSyncKey(),
+      a = device(remote, key),
+      b = device(remote, key)
+    a.docs.set('chat', { text: 'remote', attachment: 'x'.repeat(2_000_000) })
+    await a.sync()
+    b.docs.set('chat', { text: 'local response is generating' })
+    b.generating.add('chat')
+    const firstRequest = remote.requests.length
+    await expect(b.sync()).rejects.toThrow('generation_in_progress')
+    await expect(b.sync()).rejects.toThrow('generation_in_progress')
+    expect(remote.requests.slice(firstRequest).filter((r) => r.startsWith('GET /v1/records/'))).toHaveLength(0)
+    b.generating.clear()
+    await b.sync()
+    expect([...b.docs.values()].map((doc) => doc.text).sort()).toEqual(['local response is generating', 'remote'])
+  })
+  it('checks only a tiny revision and does not read history or blobs while idle', async () => {
+    const remote = cloud(),
+      a = device(remote, createSyncKey())
+    a.docs.set('large-chat', { text: 'hello', attachment: 'x'.repeat(2_000_000) })
+    await a.sync()
+    const firstBytes = remote.bytes()
+    const firstRequest = remote.requests.length
+    a.reads.length = 0
+    await a.sync() // Acknowledge our own upload using metadata only.
+    await a.sync()
+    expect(a.reads).toEqual([])
+    expect(
+      remote.requests.slice(firstRequest).filter((request) => request.startsWith('GET /v1/records/'))
+    ).toHaveLength(0)
+    expect(remote.bytes() - firstBytes).toBeLessThan(1024)
+  })
+
+  it('rechecks and uploads only the locally changed chat', async () => {
+    const remote = cloud(),
+      a = device(remote, createSyncKey())
+    for (let i = 0; i < 20; i++) a.docs.set(`chat-${i}`, { text: 'base' })
+    await a.sync()
+    await a.sync()
+    a.reads.length = 0
+    a.docs.set('chat-5', { text: 'one changed chat' })
+    await a.sync()
+    expect(a.reads).toEqual(['chat-5'])
+  })
+
+  it('keeps a local edit made while the previous version is uploading queued for the next cycle', async () => {
+    const remote = cloud(),
+      key = createSyncKey(),
+      a = device(remote, key)
+    a.docs.set('chat', { text: 'first' })
+    remote.beforeNextPut(async () => {
+      a.docs.set('chat', { text: 'new edit during upload' })
+      await Promise.resolve()
+    })
+    await a.sync()
+    await a.sync()
+    const b = device(remote, key)
+    await b.sync()
+    expect([...remote.records.values()]).toHaveLength(1)
+    expect(a.state().entries.chat.revision).toBe(2)
+    expect(b.docs.get('chat')?.text).toBe('new edit during upload')
+  })
+
+  it('retains compatibility with servers that return full records', async () => {
+    const remote = cloud(),
+      key = createSyncKey(),
+      a = device(remote, key),
+      b = device(remote, key)
+    remote.useLegacy()
+    a.docs.set('chat', { text: 'legacy' })
+    await a.sync()
+    await b.sync()
+    expect(b.docs.get('chat')?.text).toBe('legacy')
+  })
   it('calls browser fetch with its Window receiver', async () => {
     const remote = cloud()
     vi.stubGlobal('fetch', function (this: unknown, input: Parameters<typeof fetch>[0], init?: RequestInit) {
