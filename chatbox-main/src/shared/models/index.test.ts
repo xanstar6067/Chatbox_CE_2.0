@@ -1,9 +1,10 @@
 import { settings as getDefaultSettings, newConfigs } from 'src/shared/defaults'
 import { getModel } from 'src/shared/providers'
+import LMStudio from 'src/shared/providers/definitions/models/lmstudio'
 import OpenAI from 'src/shared/providers/definitions/models/openai'
 import OpenAIResponses from 'src/shared/providers/definitions/models/openai-responses'
 import { ModelProviderEnum, type SessionSettings, type Settings } from 'src/shared/types'
-import type { ModelDependencies } from 'src/shared/types/adapters'
+import type { ApiRequestOptions, ModelDependencies } from 'src/shared/types/adapters'
 import type { SentryScope } from 'src/shared/utils/sentry_adapter'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -35,6 +36,62 @@ const mockDependencies: ModelDependencies = {
 }
 
 describe('getModel', () => {
+  it.each([
+    {
+      platformType: 'desktop',
+      providerSettings: {},
+      apiHost: 'http://127.0.0.1:1234/v1',
+      authorization: null,
+      useProxy: false,
+    },
+    {
+      platformType: 'mobile',
+      providerSettings: { apiHost: 'http://192.168.1.20:1234/v1/', apiKey: ' local-token ' },
+      apiHost: 'http://192.168.1.20:1234/v1',
+      authorization: 'Bearer local-token',
+      useProxy: true,
+    },
+  ] as const)('uses the LM Studio endpoint on $platformType', async (testCase) => {
+    const modelId = 'local/chat-model'
+    const apiRequest = vi.fn(({ method }: ApiRequestOptions) =>
+      Promise.resolve(
+        Response.json(
+          method === 'GET'
+            ? { object: 'list', data: [{ id: modelId, object: 'model', created: 0 }] }
+            : {
+                id: 'reply',
+                model: modelId,
+                choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }],
+              }
+        )
+      )
+    )
+    const globalSettings = getDefaultSettings()
+    globalSettings.providers = { [ModelProviderEnum.LMStudio]: testCase.providerSettings }
+    const model = getModel(
+      { provider: ModelProviderEnum.LMStudio, modelId, stream: false },
+      globalSettings,
+      newConfigs(),
+      { ...mockDependencies, platformType: testCase.platformType, request: { ...mockDependencies.request, apiRequest } }
+    )
+
+    if (!(model instanceof LMStudio)) throw new Error('Expected the LM Studio provider')
+    await expect(model.listModels()).resolves.toEqual([{ modelId, type: 'chat' }])
+    await model.chat([{ role: 'user', content: 'hello' }], {})
+
+    const requests = apiRequest.mock.calls.map(([request]) => ({
+      method: request.method,
+      url: request.url,
+      authorization: new Headers(request.headers).get('authorization'),
+      useProxy: request.useProxy,
+    }))
+    const { apiHost, authorization, useProxy } = testCase
+    expect(requests).toEqual([
+      { method: 'GET', url: `${apiHost}/models`, authorization, useProxy },
+      { method: 'POST', url: `${apiHost}/chat/completions`, authorization, useProxy },
+    ])
+  })
+
   it('adds the configured price snapshot to real provider usage', async () => {
     const pricing = { input: 2, output: 10, cacheRead: 0.2, source: 'manual' as const, updatedAt: 1 }
     const globalSettings = getDefaultSettings()

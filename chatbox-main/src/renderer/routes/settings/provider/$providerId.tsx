@@ -292,6 +292,8 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     providerId as ModelProviderEnum
   )
   const isOAuthOnlyProvider = baseInfo?.id ? OAUTH_ONLY_PROVIDERS.has(baseInfo.id) : false
+  const isLMStudio = providerId === ModelProviderEnum.LMStudio
+  const hasApiKeyForCheck = isLMStudio || !!providerSettings?.apiKey
   const providerWebsite = baseInfo?.urls?.website || ''
 
   const handleApiKeyChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -315,7 +317,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     ? normalizeAPIHost(
         {
           ...providerSettings,
-          apiHost: providerSettings?.apiHost || baseInfo.defaultSettings?.apiHost,
+          apiHost: providerSettings?.apiHost?.trim() || baseInfo.defaultSettings?.apiHost,
           apiPath: providerSettings?.apiPath || baseInfo.defaultSettings?.apiPath,
         },
         baseInfo.type
@@ -657,50 +659,52 @@ function ProviderSettings({ providerId }: { providerId: string }) {
         )}
 
         {/* API Key */}
-        {!isOAuthOnlyProvider &&
-          ![ModelProviderEnum.Ollama, ModelProviderEnum.LMStudio, ModelProviderEnum.Bedrock, ''].includes(
-            baseInfo.id
-          ) && (
-            <Stack gap="xxs" style={isOAuthActive ? { opacity: 0.5 } : undefined}>
-              <Flex gap="xs" align="center">
-                <Text span fw="600">
-                  {t('API Key')}
+        {!isOAuthOnlyProvider && ![ModelProviderEnum.Ollama, ModelProviderEnum.Bedrock, ''].includes(baseInfo.id) && (
+          <Stack gap="xxs" style={isOAuthActive ? { opacity: 0.5 } : undefined}>
+            <Flex gap="xs" align="center">
+              <Text span fw="600">
+                {t('API Key')}
+              </Text>
+              {isLMStudio && (
+                <Text span size="xs" c="chatbox-tertiary">
+                  ({t('optional')})
                 </Text>
-                {isOAuthActive && (
-                  <Text span size="xs" c="chatbox-tertiary">
-                    ({t('Using OAuth')})
-                  </Text>
-                )}
-              </Flex>
-              <Flex gap="xs" align="center">
-                <PasswordInput
-                  flex={1}
-                  value={providerSettings?.apiKey || ''}
-                  onChange={handleApiKeyChange}
-                  disabled={isOAuthActive}
-                />
-                <Tooltip
-                  disabled={!!providerSettings?.apiKey && displayModels.length > 0}
-                  label={
-                    !providerSettings?.apiKey
-                      ? t('API Key is required to check connection')
-                      : displayModels.length === 0
-                        ? t('Add at least one model to check connection')
-                        : null
-                  }
+              )}
+              {isOAuthActive && (
+                <Text span size="xs" c="chatbox-tertiary">
+                  ({t('Using OAuth')})
+                </Text>
+              )}
+            </Flex>
+            <Flex gap="xs" align="center">
+              <PasswordInput
+                flex={1}
+                value={providerSettings?.apiKey || ''}
+                onChange={handleApiKeyChange}
+                disabled={isOAuthActive}
+              />
+              <Tooltip
+                disabled={hasApiKeyForCheck && displayModels.length > 0}
+                label={
+                  !hasApiKeyForCheck
+                    ? t('API Key is required to check connection')
+                    : displayModels.length === 0
+                      ? t('Add at least one model to check connection')
+                      : null
+                }
+              >
+                <Button
+                  size="sm"
+                  disabled={isOAuthActive || !hasApiKeyForCheck || displayModels.length === 0}
+                  loading={modelTestResult?.testing || false}
+                  onClick={() => setShowTestModelSelector(true)}
                 >
-                  <Button
-                    size="sm"
-                    disabled={isOAuthActive || !providerSettings?.apiKey || displayModels.length === 0}
-                    loading={modelTestResult?.testing || false}
-                    onClick={() => setShowTestModelSelector(true)}
-                  >
-                    {t('Check')}
-                  </Button>
-                </Tooltip>
-              </Flex>
-            </Stack>
-          )}
+                  {t('Check')}
+                </Button>
+              </Tooltip>
+            </Flex>
+          </Stack>
+        )}
 
         {/* API Host */}
         {BUILTIN_API_HOST_PROVIDERS.has(baseInfo.id) && (

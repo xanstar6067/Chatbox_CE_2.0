@@ -30,6 +30,7 @@ export const FEATURED_PROVIDER_IDS: string[] = [
   ModelProviderEnum.DeepSeek,
   ModelProviderEnum.OpenRouter,
   ModelProviderEnum.Ollama,
+  ModelProviderEnum.LMStudio,
 ]
 
 export function getProviderIconSrc(providerId: string): string | undefined {
