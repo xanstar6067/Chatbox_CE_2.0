@@ -1,5 +1,5 @@
 import type { ComboboxProps } from '@mantine/core'
-import type { ModelProvider, ProviderModelInfo } from '@shared/types'
+import { type ModelProvider, ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import { forwardRef, type PropsWithChildren, useMemo, useState } from 'react'
 import { useProviders } from '@/hooks/useProviders'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
@@ -39,13 +39,20 @@ export const ModelSelector = forwardRef<HTMLDivElement, ModelSelectorProps>(
     },
     ref
   ) => {
-    const { providers, isFavoritedModel } = useProviders()
+    const { providers, chatboxAIModels, chatboxAIModelAccess } = useProviders()
     const [activeTab, setActiveTab] = useState<string | null>('all')
     const [search, setSearch] = useState('')
 
     const filteredProviders = useMemo(() => {
       const filtered = providers.map((provider) => {
-        const models = provider.models?.filter(
+        const visibleModels =
+          provider.id === ModelProviderEnum.ChatboxAI && chatboxAIModelAccess
+            ? [
+                ...(provider.models ?? []),
+                ...chatboxAIModels.filter((model) => chatboxAIModelAccess.get(model.modelId)?.selectable === false),
+              ]
+            : provider.models
+        const models = visibleModels?.filter(
           (model) =>
             (!model.type || model.type === 'chat') &&
             (provider.id.toLowerCase().includes(search.toLowerCase()) ||
@@ -61,7 +68,7 @@ export const ModelSelector = forwardRef<HTMLDivElement, ModelSelectorProps>(
       })
 
       return filtered
-    }, [providers, search, modelFilter, activeTab, isFavoritedModel])
+    }, [providers, search, modelFilter, chatboxAIModels, chatboxAIModelAccess])
 
     const handleOptionSubmit = (val: string) => {
       if (!val) {

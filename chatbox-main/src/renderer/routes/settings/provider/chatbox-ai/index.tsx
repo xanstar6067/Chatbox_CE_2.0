@@ -41,7 +41,12 @@ export function RouteComponent() {
   const { isLoggedIn, clearAuthTokens, saveAuthTokens } = useAuthTokens()
   const licenseKey = useSettingsStore((state) => state.licenseKey)
 
-  const { allChatboxAIModels, chatboxAIModels, refetch: refetchChatboxAIModels } = useChatboxAIModels()
+  const {
+    allChatboxAIModels,
+    chatboxAIModels,
+    chatboxAIModelAccess,
+    refetch: refetchChatboxAIModels,
+  } = useChatboxAIModels()
 
   const deleteModel = (modelId: string) => {
     setProviderSettings({
@@ -207,6 +212,7 @@ export function RouteComponent() {
       <ModelManagement
         chatboxAIModels={chatboxAIModels}
         allChatboxAIModels={allChatboxAIModels}
+        chatboxAIModelAccess={chatboxAIModelAccess}
         onDeleteModel={deleteModel}
         onResetModels={resetModels}
         onFetchModels={refetchChatboxAIModels}

@@ -10,7 +10,7 @@ import useChatboxAIModels from './useChatboxAIModels'
 export const useProviders = () => {
   useModelRegistryVersion()
 
-  const { selectableChatboxAIModels } = useChatboxAIModels()
+  const { chatboxAIModels, selectableChatboxAIModels, chatboxAIModelAccess } = useChatboxAIModels()
   const { setSettings, ...settings } = useSettingsStore((state) => state)
   const providerSettingsMap = settings.providers
 
@@ -102,6 +102,10 @@ export const useProviders = () => {
 
   return {
     providers,
+    chatboxAIModels,
+    chatboxAIModelAccess,
+    getChatboxAIModelAccess: (providerId: string, modelId: string) =>
+      providerId === ModelProviderEnum.ChatboxAI ? chatboxAIModelAccess?.get(modelId) : undefined,
     favoritedModels,
     favoriteModel,
     unfavoriteModel,

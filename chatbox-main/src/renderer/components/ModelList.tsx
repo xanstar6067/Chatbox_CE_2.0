@@ -15,10 +15,13 @@ import {
 import { capitalize } from 'lodash'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { ChatboxAIModelAccess } from '@/hooks/useChatboxAIModels'
+import { ChatboxAIModelBadge } from './ChatboxAIModelBadge'
 import { ScalableIcon } from './common/ScalableIcon'
 
 interface ModelListProps {
   models: ProviderModelInfo[]
+  chatboxAIModelAccess?: ReadonlyMap<string, ChatboxAIModelAccess>
   showActions?: boolean
   onEditModel?: (model: ProviderModelInfo) => void
   onDeleteModel?: (modelId: string) => void
@@ -31,6 +34,7 @@ interface ModelListProps {
 
 export function ModelList({
   models,
+  chatboxAIModelAccess,
   showActions = true,
   onEditModel,
   onDeleteModel,
@@ -102,11 +106,10 @@ export function ModelList({
                   >
                     {model.nickname || model.modelId}
                   </Text>
-                  {model.labels?.includes('pro') && (
-                    <Badge color="chatbox-brand" size="xs" variant="light">
-                      Pro
-                    </Badge>
-                  )}
+                  <ChatboxAIModelBadge
+                    access={chatboxAIModelAccess?.get(model.modelId)}
+                    legacyPro={model.labels?.includes('pro')}
+                  />
                   {model.labels?.includes('new') && (
                     <Badge color="teal" size="xs" variant="light">
                       New

@@ -22,6 +22,24 @@ function toProviderModel(model: RemoteModelInfo): ProviderModelInfo {
   }
 }
 
+export type ChatboxAIModelAccess = {
+  selectable: boolean
+  label?: 'Free' | 'Pro' | 'Pro Trial' | 'Requires Pro' | 'Unavailable'
+}
+
+function getModelAccess(
+  groupId: string,
+  available: boolean,
+  hasAdvancedAccess: boolean,
+  trialActive: boolean
+): ChatboxAIModelAccess {
+  if (groupId === 'advanced' && !hasAdvancedAccess) return { selectable: false, label: 'Requires Pro' }
+  if (!available) return { selectable: false, label: 'Unavailable' }
+  if (groupId === 'advanced') return { selectable: true, label: trialActive ? 'Pro Trial' : 'Pro' }
+  if (groupId === 'basic') return { selectable: true, label: 'Free' }
+  return { selectable: true }
+}
+
 function readCatalog(catalog: ChatboxAIModelList, now = Date.now()) {
   const { plan, proTrial } = catalog.license
   const trialStart = Date.parse(proTrial?.startsAt ?? '')
@@ -29,21 +47,23 @@ function readCatalog(catalog: ChatboxAIModelList, now = Date.now()) {
   const trialActive = plan === 'lite' && now >= trialStart && now < trialEnd
   const hasAdvancedAccess = plan === 'pro' || plan === 'pro_plus' || trialActive
   const models = new Map<string, RemoteModelInfo>()
-  const selectableIds = new Set<string>()
+  const accessById = new Map<string, ChatboxAIModelAccess>()
   for (const group of catalog.groups) {
     for (const id of group.modelIds) {
       if (!Object.hasOwn(catalog.models, id)) continue
       const model = catalog.models[id]
       if (!models.has(model.modelId)) models.set(model.modelId, model)
-      if (model.access.available && (group.id !== 'advanced' || hasAdvancedAccess)) {
-        selectableIds.add(model.modelId)
+      const access = getModelAccess(group.id, model.access.available, hasAdvancedAccess, trialActive)
+      const previousAccess = accessById.get(model.modelId)
+      if (!previousAccess || access.label === 'Free' || (access.selectable && !previousAccess.selectable)) {
+        accessById.set(model.modelId, access)
       }
     }
   }
 
   return {
     models: [...models.values()],
-    selectableIds: [...selectableIds],
+    accessById,
     trialChangesAt: trialActive ? trialEnd : plan === 'lite' && trialStart > now ? trialStart : undefined,
   }
 }
@@ -87,11 +107,12 @@ const useChatboxAIModels = () => {
       return {
         models,
         imageModels,
-        selectableIds: hasCatalogModels ? current?.selectableIds : undefined,
+        chatboxAIModelAccess: hasCatalogModels ? current?.accessById : undefined,
         trialChangesAt: current?.trialChangesAt,
       }
     },
-    staleTime: 3600 * 1000,
+    staleTime: (query) =>
+      Math.min(3600 * 1000, (query.state.data?.trialChangesAt ?? Infinity) - query.state.dataUpdatedAt),
     refetchOnWindowFocus: IS_ANDROID_FORK_BUILD ? 'always' : true,
     refetchInterval: (query) => {
       const delay = (query.state.data?.trialChangesAt ?? 0) - Date.now()
@@ -111,13 +132,20 @@ const useChatboxAIModels = () => {
     [allChatboxAIModels, chatboxAISettings]
   )
 
-  const selectableChatboxAIModels = useMemo(() => {
-    if (!data?.selectableIds) return chatboxAIModels
-    const selectableIds = new Set(data.selectableIds)
-    return chatboxAIModels.filter((model) => selectableIds.has(model.modelId))
-  }, [data?.selectableIds, chatboxAIModels])
+  const chatboxAIModelAccess = data?.chatboxAIModelAccess
+  const selectableChatboxAIModels = useMemo(
+    () => chatboxAIModels.filter((model) => chatboxAIModelAccess?.get(model.modelId)?.selectable !== false),
+    [chatboxAIModelAccess, chatboxAIModels]
+  )
 
-  return { allChatboxAIModels, chatboxAIModels, selectableChatboxAIModels, chatboxAIImageModels, ...others }
+  return {
+    allChatboxAIModels,
+    chatboxAIModels,
+    selectableChatboxAIModels,
+    chatboxAIModelAccess,
+    chatboxAIImageModels,
+    ...others,
+  }
 }
 
 export default useChatboxAIModels

@@ -3,8 +3,10 @@ import type { ProviderModelInfo } from '@shared/types'
 import { IconBulb, IconEye, IconStar, IconStarFilled, IconTool } from '@tabler/icons-react'
 import clsx from 'clsx'
 import { useTranslation } from 'react-i18next'
-import { ModelIcon } from '../icons/ModelIcon'
+import type { ChatboxAIModelAccess } from '@/hooks/useChatboxAIModels'
+import { ChatboxAIModelBadge } from '../ChatboxAIModelBadge'
 import { ScalableIcon } from '../common/ScalableIcon'
+import { ModelIcon } from '../icons/ModelIcon'
 
 // Common styles
 export const SELECTED_BG_CLASS = '!bg-chatbox-background-brand-secondary'
@@ -35,6 +37,7 @@ export const ModelItem = ({
   providerId,
   providerName,
   model,
+  access,
   isFavorited,
   isSelected,
   onToggleFavorited,
@@ -43,18 +46,21 @@ export const ModelItem = ({
   providerId: string
   providerName?: string
   model: ProviderModelInfo
+  access?: ChatboxAIModelAccess
   isFavorited: boolean
   isSelected?: boolean
   onToggleFavorited(): void
   hideFavoriteIcon?: boolean
 }) => {
   const { t } = useTranslation()
+  const disabled = access?.selectable === false
   return (
     <Combobox.Option
       value={`${providerId}/${model.modelId}`}
+      disabled={disabled}
       className={clsx(
         'flex flex-row items-center group -mx-xs px-xs',
-        !isSelected && 'hover:bg-chatbox-background-brand-secondary-hover',
+        !disabled && !isSelected && 'hover:bg-chatbox-background-brand-secondary-hover',
         isSelected && SELECTED_BG_CLASS
       )}
     >
@@ -71,11 +77,7 @@ export const ModelItem = ({
           ({providerName})
         </Text>
       )}
-      {model.labels?.includes('pro') && (
-        <Badge color="chatbox-brand" size="xs" variant="light" ml="xxs" className="flex-shrink-0 flex-grow-0">
-          Pro
-        </Badge>
-      )}
+      <ChatboxAIModelBadge access={access} legacyPro={model.labels?.includes('pro')} ml="xxs" />
       {model.labels?.includes('new') && (
         <Badge color="teal" size="xs" variant="light" ml="xxs" className="flex-shrink-0 flex-grow-0">
           New
@@ -104,7 +106,7 @@ export const ModelItem = ({
         </Tooltip>
       )}
 
-      {!hideFavoriteIcon && (
+      {!hideFavoriteIcon && !disabled && (
         <Flex
           component="span"
           className={clsx(
@@ -133,6 +135,7 @@ export const ModelItemInDrawer = ({
   providerId,
   providerName,
   model,
+  access,
   isFavorited,
   isSelected,
   onToggleFavorited,
@@ -142,6 +145,7 @@ export const ModelItemInDrawer = ({
   providerId: string
   providerName?: string
   model: ProviderModelInfo
+  access?: ChatboxAIModelAccess
   isFavorited?: boolean
   isSelected?: boolean
   onToggleFavorited?(): void
@@ -150,9 +154,11 @@ export const ModelItemInDrawer = ({
 }) => {
   const { t } = useTranslation()
   const isRecommended = model.labels?.includes('recommended')
+  const disabled = access?.selectable === false
   return (
     <Flex
       component="button"
+      disabled={disabled}
       key={model.modelId}
       align="center"
       gap="xs"
@@ -161,6 +167,7 @@ export const ModelItemInDrawer = ({
       c={isRecommended ? 'chatbox-brand' : 'chatbox-secondary'}
       className={clsx(
         'outline-none rounded-md border-0',
+        disabled && 'opacity-70',
         isSelected ? SELECTED_BG_CLASS : 'bg-transparent active:bg-chatbox-background-brand-secondary-hover'
       )}
       onClick={() => {
@@ -177,11 +184,7 @@ export const ModelItemInDrawer = ({
           ({providerName})
         </Text>
       )}
-      {model.labels?.includes('pro') && (
-        <Badge color="chatbox-brand" size="xs" variant="light" className="flex-grow-0 flex-shrink-0">
-          Pro
-        </Badge>
-      )}
+      <ChatboxAIModelBadge access={access} legacyPro={model.labels?.includes('pro')} />
       {model.labels?.includes('new') && (
         <Badge color="teal" size="xs" variant="light" className="flex-grow-0 flex-shrink-0">
           New
@@ -210,7 +213,7 @@ export const ModelItemInDrawer = ({
         </Tooltip>
       )}
 
-      {!hideFavoriteIcon && (
+      {!hideFavoriteIcon && !disabled && (
         <Flex
           component="span"
           className={clsx(

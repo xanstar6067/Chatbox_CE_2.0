@@ -6,10 +6,12 @@ import { useTranslation } from 'react-i18next'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ModelList } from '@/components/ModelList'
+import type { ChatboxAIModelAccess } from '@/hooks/useChatboxAIModels'
 
 interface ModelManagementProps {
   chatboxAIModels: ProviderModelInfo[]
   allChatboxAIModels: ProviderModelInfo[]
+  chatboxAIModelAccess?: ReadonlyMap<string, ChatboxAIModelAccess>
   onDeleteModel: (modelId: string) => void
   onResetModels: () => void
   onFetchModels: () => void
@@ -20,6 +22,7 @@ interface ModelManagementProps {
 export function ModelManagement({
   chatboxAIModels,
   allChatboxAIModels,
+  chatboxAIModelAccess,
   onDeleteModel,
   onResetModels,
   onFetchModels,
@@ -68,7 +71,13 @@ export function ModelManagement({
           </Flex>
         </Flex>
 
-        <ModelList models={chatboxAIModels} showActions={true} onDeleteModel={onDeleteModel} showSearch={false} />
+        <ModelList
+          models={chatboxAIModels}
+          chatboxAIModelAccess={chatboxAIModelAccess}
+          showActions={true}
+          onDeleteModel={onDeleteModel}
+          showSearch={false}
+        />
       </Stack>
 
       <AdaptiveModal
@@ -81,6 +90,7 @@ export function ModelManagement({
       >
         <ModelList
           models={allChatboxAIModels}
+          chatboxAIModelAccess={chatboxAIModelAccess}
           showActions={true}
           onAddModel={onAddModel}
           onRemoveModel={onRemoveModel}

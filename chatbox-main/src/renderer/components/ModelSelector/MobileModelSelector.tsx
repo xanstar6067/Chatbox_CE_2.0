@@ -54,7 +54,13 @@ export const MobileModelSelector = forwardRef<HTMLDivElement, MobileModelSelecto
     _ref
   ) => {
     const { t } = useTranslation()
-    const { favoritedModels: allFavoritedModels, favoriteModel, unfavoriteModel, isFavoritedModel } = useProviders()
+    const {
+      favoritedModels: allFavoritedModels,
+      favoriteModel,
+      unfavoriteModel,
+      isFavoritedModel,
+      getChatboxAIModelAccess,
+    } = useProviders()
     const [collapsedProviders, setCollapsedProviders] = useAtom(collapsedProvidersAtom)
 
     const favoritedModels = useMemo(() => {
@@ -113,6 +119,7 @@ export const MobileModelSelector = forwardRef<HTMLDivElement, MobileModelSelecto
                     key={`${fm.provider.id}/${fm.model.modelId}`}
                     providerId={fm.provider.id}
                     model={fm.model}
+                    access={getChatboxAIModelAccess(fm.provider.id, fm.model.modelId)}
                     isFavorited={true}
                     isSelected={selectedProviderId === fm.provider.id && selectedModelId === fm.model.modelId}
                     hideFavoriteIcon={true}
@@ -230,6 +237,7 @@ export const MobileModelSelector = forwardRef<HTMLDivElement, MobileModelSelecto
                                     key={model.modelId}
                                     providerId={provider.id}
                                     model={model}
+                                    access={getChatboxAIModelAccess(provider.id, model.modelId)}
                                     isFavorited={isFavorited}
                                     isSelected={selectedProviderId === provider.id && selectedModelId === model.modelId}
                                     onSelect={() => {

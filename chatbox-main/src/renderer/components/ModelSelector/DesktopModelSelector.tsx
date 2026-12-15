@@ -116,7 +116,13 @@ export const DesktopModelSelector = forwardRef<HTMLDivElement, DesktopModelSelec
     ref
   ) => {
     const { t } = useTranslation()
-    const { favoritedModels: allFavoritedModels, favoriteModel, unfavoriteModel, isFavoritedModel } = useProviders()
+    const {
+      favoritedModels: allFavoritedModels,
+      favoriteModel,
+      unfavoriteModel,
+      isFavoritedModel,
+      getChatboxAIModelAccess,
+    } = useProviders()
     const [collapsedProviders, setCollapsedProviders] = useAtom(collapsedProvidersAtom)
 
     const favoritedModels = useMemo(() => {
@@ -155,6 +161,7 @@ export const DesktopModelSelector = forwardRef<HTMLDivElement, DesktopModelSelec
             key={`${provider.id}/${model.modelId}`}
             providerId={provider.id}
             model={model}
+            access={getChatboxAIModelAccess(provider.id, model.modelId)}
             isFavorited={isFavorited}
             isSelected={selectedProviderId === provider.id && selectedModelId === model.modelId}
             onToggleFavorited={() => {
@@ -264,6 +271,7 @@ export const DesktopModelSelector = forwardRef<HTMLDivElement, DesktopModelSelec
                             key={`${fm.provider.id}/${fm.model.modelId}`}
                             providerId={fm.provider.id}
                             model={fm.model}
+                            access={getChatboxAIModelAccess(fm.provider.id, fm.model.modelId)}
                             isFavorited={true}
                             isSelected={selectedProviderId === fm.provider.id && selectedModelId === fm.model.modelId}
                             hideFavoriteIcon={true}
@@ -299,6 +307,7 @@ export const DesktopModelSelector = forwardRef<HTMLDivElement, DesktopModelSelec
                             providerId={fm.provider.id}
                             providerName={fm.provider.name}
                             model={fm.model}
+                            access={getChatboxAIModelAccess(fm.provider.id, fm.model.modelId)}
                             isFavorited={true}
                             isSelected={selectedProviderId === fm.provider.id && selectedModelId === fm.model.modelId}
                             hideFavoriteIcon={true}
