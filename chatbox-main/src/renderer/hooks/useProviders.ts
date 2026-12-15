@@ -10,7 +10,7 @@ import useChatboxAIModels from './useChatboxAIModels'
 export const useProviders = () => {
   useModelRegistryVersion()
 
-  const { chatboxAIModels } = useChatboxAIModels()
+  const { selectableChatboxAIModels } = useChatboxAIModels()
   const { setSettings, ...settings } = useSettingsStore((state) => state)
   const providerSettingsMap = settings.providers
 
@@ -27,7 +27,7 @@ export const useProviders = () => {
             return {
               ...p,
               ...providerSettings,
-              models: chatboxAIModels,
+              models: selectableChatboxAIModels,
             }
           } else if (
             (!p.isCustom &&
@@ -49,7 +49,7 @@ export const useProviders = () => {
           }
         })
         .filter((p) => !!p),
-    [providerSettingsMap, allProviderBaseInfos, chatboxAIModels, settings.licenseKey]
+    [providerSettingsMap, allProviderBaseInfos, selectableChatboxAIModels, settings.licenseKey]
   )
 
   const favoritedModels = useMemo(

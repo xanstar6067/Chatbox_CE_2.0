@@ -17,6 +17,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 import { decodeBase64 } from '@/utils/base64'
 import { parseProviderFromJson } from '@/utils/provider-config'
+import { IS_ANDROID_FORK_BUILD } from '@/variables'
 
 const searchSchema = z.object({
   import: z.string().optional(), // base64 encoded config
@@ -40,7 +41,7 @@ export function RouteComponent() {
   const providers = useMemo<ProviderInfo[]>(() => {
     const systemProviders = SystemProviders().filter(
       (p) =>
-        p.id !== ModelProviderEnum.ChatboxAI &&
+        (IS_ANDROID_FORK_BUILD || p.id !== ModelProviderEnum.ChatboxAI) &&
         !(isExceeded && p.name.toLocaleLowerCase().match(/openai|claude|gemini/i))
     )
     return [...systemProviders, ...(customProviders || [])].map((p) => ({

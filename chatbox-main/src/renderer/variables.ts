@@ -16,7 +16,6 @@ export const IS_ANDROID_FORK_BUILD = CHATBOX_BUILD_PLATFORM === 'android'
 export const CHATBOX_OFFICIAL_UPDATE_CHECK_ENABLED = !IS_ANDROID_FORK_BUILD
 export const CHATBOX_COMMERCE_LINKS_ENABLED = !IS_ANDROID_FORK_BUILD
 export const CHATBOX_BUILT_IN_WEB_SEARCH_ENABLED = !IS_ANDROID_FORK_BUILD
-export const CHATBOX_AI_SETTINGS_ENABLED = !IS_ANDROID_FORK_BUILD
 export const CHATBOX_AI_DOCUMENT_PARSER_ENABLED = !IS_ANDROID_FORK_BUILD
 // Without the Chatbox AI and MinerU parsers the settings page has a single,
 // non-actionable option on Android, so the whole entry is hidden there.

@@ -5,6 +5,7 @@ import platform from '@/platform'
 import { authInfoStore } from '@/stores/authInfoStore'
 import {
   CHATBOX_BUILD_CHANNEL,
+  IS_ANDROID_FORK_BUILD,
   USE_BETA_API,
   USE_BETA_CHATBOX,
   USE_LOCAL_API,
@@ -118,6 +119,10 @@ export function getChatboxOrigin() {
   } else {
     return 'https://chatboxai.app'
   }
+}
+
+function getAccountAPIOrigin() {
+  return IS_ANDROID_FORK_BUILD ? getAPIOrigin() : getChatboxOrigin()
 }
 
 export function buildChatboxUrl(path: string) {
@@ -665,12 +670,16 @@ const ModelManifestResponseSchema = z.object({
   }),
 })
 
-export async function getModelManifest(params: { aiProvider: ModelProvider; licenseKey?: string; language?: string }) {
+export async function getModelManifest(
+  params: { aiProvider: ModelProvider; licenseKey?: string; language?: string },
+  signal?: AbortSignal
+) {
   const afetch = await getAfetch()
   const res = await afetch(
     `${getAPIOrigin()}/api/model_manifest`,
     {
       method: 'POST',
+      signal,
       headers: {
         'Content-Type': 'application/json',
         ...(await getChatboxHeaders()),
@@ -692,6 +701,51 @@ export async function getModelManifest(params: { aiProvider: ModelProvider; lice
     throw error
   }
   return data.data
+}
+
+const ChatboxAIModelInfoSchema = RemoteModelInfoSchema.extend({
+  access: z.object({ available: z.boolean().default(true) }).default({ available: true }),
+})
+
+const ChatboxAIModelListResponseSchema = z.object({
+  data: z.object({
+    groups: z.array(z.object({ id: z.string(), modelIds: z.array(z.string()) })),
+    models: z.record(z.string(), z.unknown()).transform((items) =>
+      Object.fromEntries(
+        Object.entries(items).flatMap(([id, item]) => {
+          const result = ChatboxAIModelInfoSchema.safeParse(item)
+          return result.success ? [[id, result.data] as const] : []
+        })
+      )
+    ),
+    imageModels: z.array(RemoteModelInfoSchema).optional().default([]),
+    license: z
+      .object({
+        plan: z.string().default('unknown'),
+        proTrial: z.object({ startsAt: z.string().nullish(), expiresAt: z.string().nullish() }).optional(),
+      })
+      .default({ plan: 'unknown' }),
+  }),
+})
+
+export type ChatboxAIModelList = z.infer<typeof ChatboxAIModelListResponseSchema>['data']
+
+export async function getChatboxAIModelList(params: { licenseKey?: string; language: string }, signal: AbortSignal) {
+  const afetch = await getAfetch()
+  const res = await afetch(
+    `${getAPIOrigin()}/api/chatbox_ai/model_list`,
+    {
+      method: 'POST',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify(params),
+    },
+    { parseChatboxRemoteError: true, retry: 2 }
+  )
+  return ChatboxAIModelListResponseSchema.parse(await res.json()).data
 }
 
 export async function reportContent(params: { id: string; type: string; details: string }) {
@@ -784,7 +838,7 @@ export async function sendEmailLoginCode(params: { email: string; lang?: string 
   }
   const afetch = await getAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/send_email_login_code`,
+    `${getAccountAPIOrigin()}/api/auth/send_email_login_code`,
     {
       method: 'POST',
       headers: {
@@ -815,7 +869,7 @@ export async function loginOrSignupWithEmailCode(params: { email: string; code: 
   }
   const afetch = await getAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/login_or_signup_with_email_code`,
+    `${getAccountAPIOrigin()}/api/auth/login_or_signup_with_email_code`,
     {
       method: 'POST',
       headers: {
@@ -848,7 +902,7 @@ export async function getWebAuthToken(): Promise<string> {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/web_auth_token/generate`,
+    `${getAccountAPIOrigin()}/api/auth/web_auth_token/generate`,
     {
       method: 'POST',
       headers: {
@@ -916,7 +970,7 @@ export async function refreshAccessToken(params: { refreshToken: string }) {
   }
   const afetch = await getAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/token_refresh`,
+    `${getAccountAPIOrigin()}/api/auth/token_refresh`,
     {
       method: 'POST',
       headers: {
@@ -959,7 +1013,7 @@ export async function getUserProfile() {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/user/profile`,
+    `${getAccountAPIOrigin()}/api/user/profile`,
     {
       method: 'GET',
       headers: {
@@ -1005,7 +1059,7 @@ export async function listLicensesByUser(): Promise<UserLicense[]> {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/license/list_by_user`,
+    `${getAccountAPIOrigin()}/api/license/list_by_user`,
     {
       method: 'GET',
       headers: {

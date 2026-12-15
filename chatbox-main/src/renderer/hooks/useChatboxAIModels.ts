@@ -1,8 +1,52 @@
 import { ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { getModelManifest } from '@/packages/remote'
-import { useLanguage, useProviderSettings, useSettingsStore } from '@/stores/settingsStore'
+import {
+  type ChatboxAIModelList,
+  getChatboxAIModelList,
+  getModelManifest,
+  type RemoteModelInfo,
+} from '@/packages/remote'
+import { settingsStore, useLanguage, useProviderSettings, useSettingsStore } from '@/stores/settingsStore'
+import { IS_ANDROID_FORK_BUILD } from '@/variables'
+
+function toProviderModel(model: RemoteModelInfo): ProviderModelInfo {
+  return {
+    modelId: model.modelId,
+    nickname: model.modelName,
+    labels: model.labels,
+    capabilities: model.capabilities,
+    type: model.type,
+    apiStyle: model.apiStyle,
+    contextWindow: model.contextWindow || undefined,
+  }
+}
+
+function readCatalog(catalog: ChatboxAIModelList, now = Date.now()) {
+  const { plan, proTrial } = catalog.license
+  const trialStart = Date.parse(proTrial?.startsAt ?? '')
+  const trialEnd = Date.parse(proTrial?.expiresAt ?? '')
+  const trialActive = plan === 'lite' && now >= trialStart && now < trialEnd
+  const hasAdvancedAccess = plan === 'pro' || plan === 'pro_plus' || trialActive
+  const models = new Map<string, RemoteModelInfo>()
+  const selectableIds = new Set<string>()
+  for (const group of catalog.groups) {
+    for (const id of group.modelIds) {
+      if (!Object.hasOwn(catalog.models, id)) continue
+      const model = catalog.models[id]
+      if (!models.has(model.modelId)) models.set(model.modelId, model)
+      if (model.access.available && (group.id !== 'advanced' || hasAdvancedAccess)) {
+        selectableIds.add(model.modelId)
+      }
+    }
+  }
+
+  return {
+    models: [...models.values()],
+    selectableIds: [...selectableIds],
+    trialChangesAt: trialActive ? trialEnd : plan === 'lite' && trialStart > now ? trialStart : undefined,
+  }
+}
 
 const useChatboxAIModels = () => {
   const language = useLanguage()
@@ -11,66 +55,54 @@ const useChatboxAIModels = () => {
 
   const { data, ...others } = useQuery({
     queryKey: ['chatbox-ai-models', language, licenseKey],
-    queryFn: async () => {
-      const res = await getModelManifest({
-        aiProvider: ModelProviderEnum.ChatboxAI,
-        licenseKey,
-        language,
-      })
+    queryFn: async (context) => {
+      const signal = IS_ANDROID_FORK_BUILD ? context.signal : undefined
+      const catalog = signal
+        ? await getChatboxAIModelList({ licenseKey, language }, signal).catch(() => {
+            signal.throwIfAborted()
+            return undefined
+          })
+        : undefined
+      const current = catalog && readCatalog(catalog)
+      const hasCatalogModels = !!current?.models.length
+      const hasCatalogImages = !!catalog?.imageModels.length
+      const manifest =
+        hasCatalogModels && hasCatalogImages
+          ? undefined
+          : await getModelManifest({ aiProvider: ModelProviderEnum.ChatboxAI, licenseKey, language }, signal).catch(
+              (error: unknown) => {
+                if (!hasCatalogModels) throw error
+                return undefined
+              }
+            )
+      signal?.throwIfAborted()
 
-      // 只更新 ChatboxAI provider 的 models 配置，不影响其他 provider
-      if (res.models && res.models.length > 0) {
-        // 使用函数式更新，确保只修改 models 字段，保留其他配置
-        setProviderSettings((prevChatboxAISettings) => ({
-          // 保留现有的 ChatboxAI 配置（如 excludedModels 等）
-          ...prevChatboxAISettings,
-          // 只更新 models 字段
-          models: res.models.map((m) => ({
-            modelId: m.modelId,
-            nickname: m.modelName,
-            labels: m.labels,
-            capabilities: m.capabilities,
-            type: m.type,
-            apiStyle: m.apiStyle,
-            contextWindow: m.contextWindow || undefined,
-          })),
-        }))
+      const models = (hasCatalogModels ? current?.models : manifest?.models)?.map(toProviderModel) ?? []
+      const imageModels = hasCatalogImages ? catalog?.imageModels : manifest?.imageModels
+
+      if (models.length > 0 && settingsStore.getState().licenseKey === licenseKey) {
+        setProviderSettings({ models })
       }
 
-      return res
+      return {
+        models,
+        imageModels,
+        selectableIds: hasCatalogModels ? current?.selectableIds : undefined,
+        trialChangesAt: current?.trialChangesAt,
+      }
     },
     staleTime: 3600 * 1000,
+    refetchOnWindowFocus: IS_ANDROID_FORK_BUILD ? 'always' : true,
+    refetchInterval: (query) => {
+      const delay = (query.state.data?.trialChangesAt ?? 0) - Date.now()
+      return delay > 0 ? Math.min(delay + 1000, 2_147_483_647) : false
+    },
   })
 
-  const allChatboxAIModels = useMemo(
-    () =>
-      data?.models.map(
-        (item) =>
-          ({
-            modelId: item.modelId,
-            nickname: item.modelName,
-            labels: item.labels,
-            capabilities: item.capabilities,
-            type: item.type,
-            contextWindow: item.contextWindow || undefined,
-          }) as ProviderModelInfo
-      ) || [],
-    [data]
-  )
+  const allChatboxAIModels = useMemo(() => data?.models || [], [data])
 
   const chatboxAIImageModels = useMemo(
-    () =>
-      data?.imageModels.map(
-        (item) =>
-          ({
-            modelId: item.modelId,
-            nickname: item.modelName,
-            labels: item.labels,
-            capabilities: item.capabilities,
-            type: item.type || 'image',
-            contextWindow: item.contextWindow || undefined,
-          }) as ProviderModelInfo
-      ) || [],
+    () => data?.imageModels?.map((model) => ({ ...toProviderModel(model), type: model.type || 'image' })) || [],
     [data]
   )
 
@@ -79,7 +111,13 @@ const useChatboxAIModels = () => {
     [allChatboxAIModels, chatboxAISettings]
   )
 
-  return { allChatboxAIModels, chatboxAIModels, chatboxAIImageModels, ...others }
+  const selectableChatboxAIModels = useMemo(() => {
+    if (!data?.selectableIds) return chatboxAIModels
+    const selectableIds = new Set(data.selectableIds)
+    return chatboxAIModels.filter((model) => selectableIds.has(model.modelId))
+  }, [data?.selectableIds, chatboxAIModels])
+
+  return { allChatboxAIModels, chatboxAIModels, selectableChatboxAIModels, chatboxAIImageModels, ...others }
 }
 
 export default useChatboxAIModels
