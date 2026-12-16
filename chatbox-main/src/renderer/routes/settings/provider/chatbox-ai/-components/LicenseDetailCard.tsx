@@ -9,7 +9,7 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import { buildChatboxUrl } from '@/packages/remote'
 import { formatNumber } from '@/utils/format'
-import { CHATBOX_COMMERCE_LINKS_ENABLED } from '@/variables'
+import { CHATBOX_COMMERCE_LINKS_ENABLED, IS_ANDROID_FORK_BUILD } from '@/variables'
 
 interface LicenseDetailCardProps {
   licenseDetail: ChatboxAILicenseDetail
@@ -259,8 +259,21 @@ export function LicenseDetailCard({ licenseDetail, language, utmContent }: Licen
     ? `${new Date(licenseDetail.token_expire_time).toLocaleDateString(i18n.language)}${isExpired ? ` (${t('Expired')})` : ''}`
     : '-'
 
-  const refreshText = licenseDetail.token_next_refresh_time
-    ? `${t('Quota Reset Time')} ${new Date(licenseDetail.token_next_refresh_time).toLocaleDateString(i18n.language)}`
+  const refreshDate = licenseDetail.token_next_refresh_time
+    ? new Date(licenseDetail.token_next_refresh_time)
+    : undefined
+  const refreshText = refreshDate
+    ? `${t('Quota Reset Time')} ${
+        IS_ANDROID_FORK_BUILD
+          ? refreshDate.toLocaleString(i18n.language, {
+              year: 'numeric',
+              month: 'numeric',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : refreshDate.toLocaleDateString(i18n.language)
+      }`
     : undefined
 
   return (
