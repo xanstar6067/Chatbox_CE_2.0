@@ -19,6 +19,7 @@ import { Modal } from '@/components/layout/Overlay'
 import { getThemeDesign } from '@/hooks/useAppTheme'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
 import { router } from '@/router'
+import { RouteComponent as CharactersPage } from '@/routes/settings/characters'
 import { RouteComponent as SettingsChatRouteComponent } from '@/routes/settings/chat'
 import { RouteComponent as SettingsChatboxAiRouteComponent } from '@/routes/settings/chatbox-ai'
 import { RouteComponent as SettingsDefaultModelsRouteComponent } from '@/routes/settings/default-models'
@@ -158,6 +159,12 @@ const SettingsGeneralRoute = createRoute({
   getParentRoute: () => RootRoute,
 })
 
+const CharactersRoute = createRoute({
+  component: CharactersPage,
+  path: '/settings/characters',
+  getParentRoute: () => RootRoute,
+})
+
 const SettingsChatRoute = createRoute({
   component: SettingsChatRouteComponent,
   path: '/settings/chat',
@@ -247,6 +254,7 @@ const routeTree = RootRoute.addChildren([
   SettingsChatboxAiRoute,
   SettingsGeneralRoute,
   SettingsChatRoute,
+  CharactersRoute,
   SettingsWebSearchRoute,
   SettingsMcpRoute,
   SettingsSkillsRoute,

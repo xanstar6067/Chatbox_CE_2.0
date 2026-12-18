@@ -12,10 +12,12 @@ type CopilotPromptState = Pick<Session, 'copilotId' | 'copilotPromptModified'>
 
 export function CopilotPromptEditor({
   session,
+  afterRole,
   value,
   onChange,
 }: {
   session: Session
+  afterRole?: React.ReactNode
   value: string
   onChange: (prompt: string, state: CopilotPromptState) => void
 }) {
@@ -70,6 +72,7 @@ export function CopilotPromptEditor({
           {t('Role instruction modified')}
         </Text>
       )}
+      {afterRole}
       <Textarea
         label={t('Instruction (System Prompt)')}
         placeholder={t('Copilot Prompt Demo') || ''}

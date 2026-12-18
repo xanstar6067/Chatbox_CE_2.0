@@ -163,6 +163,7 @@ function Index() {
         picUrl: session.picUrl,
         backgroundImage: session.backgroundImage,
         messages: session.messages,
+        characterIds: session.characterIds,
         copilotId: session.copilotId,
         copilotPromptModified: session.copilotPromptModified,
         settings: session.settings,

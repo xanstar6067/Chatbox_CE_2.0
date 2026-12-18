@@ -22,6 +22,7 @@ import { IconInfoCircle, IconTrash, IconUpload } from '@tabler/icons-react'
 import { pick } from 'lodash'
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CharacterPicker } from '@/components/Characters'
 import { CopilotPromptEditor } from '@/components/CopilotPromptEditor'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { AssistantAvatar } from '@/components/common/Avatar'
@@ -118,6 +119,7 @@ const SessionSettingsModal = NiceModal.create(
             ...(s ?? {}),
             ...getSessionMeta(editingData),
             settings: editingData.settings,
+            characterIds: editingData.characterIds,
             copilotId: editingData.copilotId,
             copilotPromptModified: editingData.copilotPromptModified,
           } as Session
@@ -214,6 +216,7 @@ const SessionSettingsModal = NiceModal.create(
 
             <CopilotPromptEditor
               session={editingData}
+              afterRole={<CharacterPicker ids={editingData.characterIds} onChange={(characterIds) => setEditingData({ ...editingData, characterIds })} />}
               value={systemPrompt}
               onChange={(prompt, state) => {
                 setSystemPrompt(prompt)

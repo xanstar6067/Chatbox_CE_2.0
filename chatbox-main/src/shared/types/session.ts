@@ -302,6 +302,8 @@ export const SessionSchema = z.object({
   messages: z.array(MessageSchema),
   starred: z.boolean().optional(),
   hidden: z.boolean().optional(), // Hidden from session list (e.g., migrated picture sessions)
+  characterIds: z.array(z.string()).optional(),
+  characterDescription: z.string().optional(),
   copilotId: z.string().optional(),
   copilotPromptModified: z.boolean().optional(),
   // Chat total starts here; individual reply costs and spending statistics remain intact.

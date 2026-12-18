@@ -2,6 +2,9 @@ import type { CompactionPoint, Message, Session, Settings } from '@shared/types'
 import { useEffect, useMemo } from 'react'
 import { getTokenizerType } from '@/packages/token-estimation'
 import { useTokenEstimation } from '@/packages/token-estimation/hooks/useTokenEstimation'
+import { characterPrompt } from '@/packages/characters'
+import { estimateTokens } from '@/packages/token-estimation/tokenizer'
+import { useCharacters } from '@/stores/characters'
 import queryClient from '@/stores/queryClient'
 import { selectMessagesForSendContext } from './attachment-payload'
 import { buildContextForSession } from './context-builder'
@@ -167,6 +170,9 @@ export function getLatestCompactionBoundaryId(compactionPoints?: CompactionPoint
 export function useContextTokens(options: UseContextTokensOptions): UseContextTokensResult {
   const { sessionId, session, settings, model, modelSupportToolUseForFile, constructedMessage } = options
 
+  const { data: cards } = useCharacters(session?.characterIds ?? [])
+  const cardTokens = useMemo(() => cards?.length ? estimateTokens(characterPrompt(cards), model) : 0, [cards, model?.provider, model?.modelId])
+
   // 1. contextMessages must be stable
   const contextMessages = useMemo(() => {
     if (!session) return []
@@ -178,14 +184,15 @@ export function useContextTokens(options: UseContextTokensOptions): UseContextTo
 
   // Provider-reported prompt size of the latest reply of this model, when it still describes the context
   const anchor = useMemo(() => {
-    if (!session || !model) return undefined
+    // A previous provider count may include a different selection or an older card.
+    if (!session || !model || session.characterIds) return undefined
     return findContextUsageAnchor({
       contextMessages,
       sessionMessages: session.messages,
       model,
       maxContextMessageCount: settings.maxContextMessageCount,
     })
-  }, [contextMessages, session?.messages, model?.provider, model?.modelId, settings.maxContextMessageCount])
+  }, [contextMessages, session?.characterIds, session?.messages, model?.provider, model?.modelId, settings.maxContextMessageCount])
 
   // 3. cacheKey must be stable (NO modelSupportToolUseForFile!)
   const cacheKey = useMemo(() => {
@@ -236,10 +243,10 @@ export function useContextTokens(options: UseContextTokensOptions): UseContextTo
 
   // 8. Return with priority: newCacheValue > existingCacheValue > tokenResult
   return {
-    contextTokens: newCacheValue?.contextTokens ?? existingCacheValue?.contextTokens ?? tokenResult.contextTokens,
+    contextTokens: (newCacheValue?.contextTokens ?? existingCacheValue?.contextTokens ?? tokenResult.contextTokens) + cardTokens,
     messageCount: newCacheValue?.messageCount ?? existingCacheValue?.messageCount ?? contextMessages.length,
     currentInputTokens: tokenResult.currentInputTokens,
-    totalTokens: tokenResult.totalTokens,
+    totalTokens: tokenResult.totalTokens + cardTokens,
     isCalculating: tokenResult.isCalculating,
     pendingTasks: tokenResult.pendingTasks,
     usesProviderCount: tokenResult.usesProviderCount,

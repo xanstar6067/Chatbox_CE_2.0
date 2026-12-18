@@ -20,6 +20,7 @@ import compact from 'lodash/compact'
 import isEmpty from 'lodash/isEmpty'
 import { useMemo } from 'react'
 import { v4 as uuidv4 } from 'uuid'
+import { characterPrefix, characterQueryKey, isCharacterId } from '@/packages/characters'
 import { canonicalJson } from '@/packages/cloud-sync/crypto'
 import { collectBlobKeys, isGenerating, type SessionSnapshot, sameSession } from '@/packages/cloud-sync/snapshot'
 import platform from '@/platform'
@@ -192,6 +193,7 @@ export function useSession(sessionId: string | null) {
 function _setSessionCache(sessionId: string, updated: Session | null) {
   // 1. update session cache 2. session settings do not use cache now
   queryClient.setQueryData(QueryKeys.ChatSession(sessionId), updated)
+  if (isCharacterId(sessionId)) void queryClient.invalidateQueries({ queryKey: characterQueryKey })
 }
 
 async function runInChunks<T>(items: T[], chunkSize: number, worker: (item: T) => Promise<void>) {
@@ -206,7 +208,7 @@ export async function createSession(newSession: Omit<Session, 'id'>, previousId?
   const { chat: lastUsedChatModel, picture: lastUsedPictureModel } = lastUsedModelStore.getState()
   const session = {
     ...newSession,
-    id: uuidv4(),
+    id: newSession.hidden && newSession.characterDescription !== undefined ? characterPrefix + uuidv4() : uuidv4(),
     settings: {
       ...(newSession.type === 'picture' ? lastUsedPictureModel : lastUsedChatModel),
       ...newSession.settings,
@@ -234,6 +236,7 @@ export async function createSession(newSession: Omit<Session, 'id'>, previousId?
   }
   await metaStorage.create(record)
 
+  if (session.hidden && isCharacterId(session.id)) _setSessionCache(session.id, session)
   updateSessionListData((items) => sortSessionRecords([...items, record]))
 
   return session

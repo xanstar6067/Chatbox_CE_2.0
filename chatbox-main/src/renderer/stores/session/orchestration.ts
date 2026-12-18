@@ -1,3 +1,5 @@
+import { characterPrompt } from '@/packages/characters'
+import { resolveCharacters } from '@/stores/characters'
 import { buildContext } from '@shared/context'
 import { ChatboxAIAPIError, OCRError } from '@shared/models/errors'
 import type { ChatStreamOptions, ModelStreamPart } from '@shared/models/types'
@@ -194,7 +196,7 @@ export async function orchestrateGeneration(
     let injectedMessages = injectModelSystemPrompt(
       model.modelId,
       promptMsgs,
-      instructions,
+      instructions + (session.characterIds?.length ? characterPrompt(await resolveCharacters(session.characterIds)) : ''),
       model.isSupportSystemMessage() ? 'system' : 'user'
     )
 

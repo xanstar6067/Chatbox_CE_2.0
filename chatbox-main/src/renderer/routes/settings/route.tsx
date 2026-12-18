@@ -15,6 +15,7 @@ import {
   IconMessages,
   IconPalette,
   IconSparkles,
+  IconUsers,
   IconWand,
   IconWorldWww,
 } from '@tabler/icons-react'
@@ -92,6 +93,11 @@ const ITEMS = [
     key: 'chat',
     label: 'Chat Settings',
     icon: <IconMessages className="w-full h-full" />,
+  },
+  {
+    key: 'characters',
+    label: 'Characters',
+    icon: <IconUsers className="w-full h-full" />,
   },
   {
     key: 'usage',

@@ -1,3 +1,5 @@
+import type { Session } from '@shared/types'
+import { SessionSchema } from '@shared/types/session'
 import { describe, expect, it, vi } from 'vitest'
 import { canonicalJson, createCipher, createSyncKey } from './crypto'
 import { normalizeServerUrl, type RemoteRecord, type SyncAdapter, SyncEngine, type SyncState } from './engine'
@@ -73,10 +75,10 @@ function cloud() {
   }
 }
 
-function device(remote: ReturnType<typeof cloud>, key: string) {
+function device<T extends object = Doc>(remote: ReturnType<typeof cloud>, key: string) {
   let changed = (_id: string) => {}
-  const docs = new (class extends Map<string, Doc> {
-    set(id: string, value: Doc) {
+  const docs = new (class extends Map<string, T> {
+    set(id: string, value: T) {
       super.set(id, value)
       changed(id)
       return this
@@ -91,7 +93,7 @@ function device(remote: ReturnType<typeof cloud>, key: string) {
   const generating = new Set<string>()
   let durable: SyncState = { cursor: 0, entries: {} }
   let rejectApply = false
-  const adapter: SyncAdapter<Doc> = {
+  const adapter: SyncAdapter<T> = {
     list: async () => [...docs.keys()],
     read: async (id) => {
       reads.push(id)
@@ -132,6 +134,30 @@ function device(remote: ReturnType<typeof cloud>, key: string) {
 }
 
 describe('encrypted multi-device chat sync', () => {
+  it('syncs hidden character records independently of linked chats through the same endpoint', async () => {
+    const remote = cloud()
+    const key = createSyncKey()
+    const a = device<Session>(remote, key)
+    const b = device<Session>(remote, key)
+    const card = { id: 'character-one', name: 'Элиза', messages: [], hidden: true, characterDescription: 'First' }
+    a.docs.set(card.id, card)
+    await a.sync()
+    await b.sync()
+    expect(SessionSchema.parse(b.docs.get(card.id))).toMatchObject(card)
+    b.docs.set('story', { id: 'story', name: 'Story', messages: [], characterIds: [card.id] })
+    await b.sync()
+    await a.sync()
+    expect(a.docs.get('story')?.characterIds).toEqual([card.id])
+    a.docs.set(card.id, { ...card, characterDescription: 'Second' })
+    await a.sync()
+    await b.sync()
+    expect(b.docs.get(card.id)?.characterDescription).toBe('Second')
+    b.docs.delete(card.id)
+    await b.sync()
+    await a.sync()
+    expect(a.docs.has(card.id)).toBe(false)
+  })
+
   it('does not repeatedly download a remote chat while a local response is still generating', async () => {
     const remote = cloud(),
       key = createSyncKey(),
