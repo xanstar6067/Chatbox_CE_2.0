@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
 import { z } from 'zod'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
+import { CharacterChips } from '@/components/Characters'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
 import { MessageLayoutSelector } from '@/components/common/MessageLayoutPreview'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
@@ -37,6 +38,7 @@ export const Route = createFileRoute('/')({
     z.object({
       copilotId: z.string().optional(),
       copilot: z.string().optional(),
+      characters: z.string().optional(),
       settings: z.string().optional(),
     })
   ),
@@ -119,7 +121,11 @@ function Index() {
 
   const routerState = useRouterState()
   useEffect(() => {
-    const { copilotId, copilot } = routerState.location.search
+    const { copilotId, copilot, characters } = routerState.location.search as {
+      copilotId?: string
+      copilot?: string
+      characters?: string
+    }
     if (copilot) {
       let c: CopilotDetail | null = null
       try {
@@ -132,6 +138,7 @@ function Index() {
         ...old,
         copilotId: c.id,
         copilotPromptModified: false,
+        characterIds: characters ? characters.split(',').filter(Boolean) : old.characterIds,
         assistantAvatarKey: c.avatar?.type === 'storage-key' ? c.avatar.storageKey : undefined,
         picUrl: c.avatar?.type === 'url' ? c.avatar.url : c.picUrl,
         backgroundImage: c.backgroundImage,
@@ -350,6 +357,15 @@ function Index() {
               />
             )
           )}
+
+          <Box px="md">
+            <Box className={widthFull ? 'w-full' : 'w-full max-w-4xl mx-auto'}>
+              <CharacterChips
+                ids={session.characterIds}
+                onChange={(characterIds) => setSession((old) => ({ ...old, characterIds }))}
+              />
+            </Box>
+          </Box>
 
           <InputBox
             sessionType="chat"

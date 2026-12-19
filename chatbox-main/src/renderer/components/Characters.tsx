@@ -1,8 +1,10 @@
 import {
+  ActionIcon,
   Avatar,
   Button,
   Checkbox,
   FileButton,
+  Flex,
   Group,
   Stack,
   Text,
@@ -12,7 +14,7 @@ import {
   UnstyledButton,
 } from '@mantine/core'
 import type { Session } from '@shared/types'
-import { IconChevronDown, IconChevronRight, IconPlus, IconSearch } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronRight, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCharacters } from '@/stores/characters'
@@ -268,6 +270,61 @@ export function CharacterPicker({ ids = [], onChange }: { ids?: string[]; onChan
         </Button>
       )}
       {open && <CharacterLibrary selection={{ ids, onChange }} />}
+    </Stack>
+  )
+}
+
+export function CharacterChips({ ids = [], onChange }: { ids?: string[]; onChange: Selection['onChange'] }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const { data: cards = [] } = useCharacters(ids)
+  return (
+    <Stack gap="xs">
+      <Text size="xxs" c="chatbox-tertiary">
+        {t('Characters').toUpperCase()}
+      </Text>
+      <Flex gap="xs" wrap="wrap" align="center">
+        {cards.map((card) => (
+          <Flex
+            key={card.id}
+            align="center"
+            gap="xxs"
+            py={4}
+            pl="xs"
+            pr={4}
+            bg="var(--chatbox-background-brand-secondary)"
+            className="rounded-full"
+          >
+            <Avatar radius="xl" size={20} src={card.picUrl}>
+              {card.name.trim().slice(0, 1)}
+            </Avatar>
+            <Text size="sm" fw={600} lineClamp={1} className="max-w-[40vw]">
+              {card.name}
+            </Text>
+            <ActionIcon
+              variant="transparent"
+              size={20}
+              c="chatbox-tertiary"
+              aria-label={t('Remove')}
+              onClick={() => onChange(ids.filter((id) => id !== card.id))}
+            >
+              <IconX size={14} />
+            </ActionIcon>
+          </Flex>
+        ))}
+        <Button
+          variant="default"
+          size="compact-sm"
+          radius="xl"
+          leftSection={<IconPlus size={14} />}
+          onClick={() => setOpen(true)}
+        >
+          {t('Add characters')}
+        </Button>
+      </Flex>
+      <AdaptiveModal opened={open} onClose={() => setOpen(false)} title={t('Characters')} centered size="lg">
+        <CharacterLibrary selection={{ ids, onChange }} />
+      </AdaptiveModal>
     </Stack>
   )
 }

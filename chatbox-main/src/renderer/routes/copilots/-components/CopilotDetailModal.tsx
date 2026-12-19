@@ -3,9 +3,10 @@ import { Avatar, Button, CloseButton, Flex, ScrollArea, Stack, Text } from '@man
 import type { CopilotDetail, ImageSource } from '@shared/types'
 import { IconEdit, IconMessageCircle2Filled } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Gallery, Item as GalleryItem } from 'react-photoswipe-gallery'
+import { CharacterPicker } from '@/components/Characters'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageInStorage } from '@/components/Image'
@@ -84,13 +85,23 @@ interface CopilotDetailModalProps {
   onClose: () => void
   type: 'local' | 'remote'
   copilot: CopilotDetail | null
-  onUse?: (copilot: CopilotDetail) => void
+  onUse?: (copilot: CopilotDetail, characterIds: string[]) => void
 }
 
 export function CopilotDetailModal({ opened, onClose, type, copilot, onUse }: CopilotDetailModalProps) {
   const { t, i18n } = useTranslation()
   const { addOrUpdate } = useMyCopilots()
   const galleryOpenRef = useRef(false)
+  const [characterIds, setCharacterIds] = useState<string[]>([])
+
+  // Reset the picked characters every time the card is opened.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the selection is cleared once per opening
+  useEffect(() => {
+    if (!opened) {
+      return
+    }
+    setCharacterIds([])
+  }, [copilot?.id, opened])
 
   const handleClose = useCallback(() => {
     if (galleryOpenRef.current) return
@@ -240,6 +251,8 @@ export function CopilotDetailModal({ opened, onClose, type, copilot, onUse }: Co
           )}
         </Stack>
 
+        <CharacterPicker ids={characterIds} onChange={setCharacterIds} />
+
         {/* Footer Actions */}
         <Flex justify="flex-end" gap="xs">
           {type === 'local' && (
@@ -281,7 +294,7 @@ export function CopilotDetailModal({ opened, onClose, type, copilot, onUse }: Co
           <Button
             variant="filled"
             onClick={() => {
-              onUse?.(copilot)
+              onUse?.(copilot, characterIds)
               onClose()
             }}
           >

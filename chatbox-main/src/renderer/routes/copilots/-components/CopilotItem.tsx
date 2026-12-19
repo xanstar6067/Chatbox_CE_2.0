@@ -25,12 +25,12 @@ export function CopilotItem({ copilot, type = 'local', highlightTerm = '' }: Cop
   const [detailOpened, setDetailOpened] = useState(false)
   const { name, avatar, picUrl, description, prompt, tags, createdAt } = copilot
 
-  const handleUse = (detail: CopilotDetail) => {
+  const handleUse = (detail: CopilotDetail, characterIds: string[]) => {
     void remote
       .recordCopilotUsage({ id: detail.id, action: 'use_copilot' })
       .catch((error) => console.warn('[recordCopilotUsage] failed', error))
 
-    navigate({ to: '/', search: { copilot: JSON.stringify(detail) } })
+    navigate({ to: '/', search: { copilot: JSON.stringify(detail), characters: characterIds.join(',') } })
   }
 
   // Format the publish date
